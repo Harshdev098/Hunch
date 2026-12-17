@@ -1,0 +1,151 @@
+import { useCallback, useState } from 'react';
+import { useSelector } from 'react-redux';
+import { useNostr } from '../context/Nostr';
+import { useToast } from '../context/Toast';
+import { useWallet } from '../context/WalletManager';
+import type { RootState } from '../redux/store';
+import { KIND, type Market, type Match, type Order, type Side, type Take } from '../types';
+import { deriveKey, xonly } from '../utils/keys';
+
+export const otherSide = (side: Side): Side => (side === 'YES' ? 'NO' : 'YES');
+export const takerStake = (stake: number, price: number): number =>
+  Math.ceil((stake * (100 - price)) / price);
+export const isClosed = (market: Market): boolean => Date.now() / 1000 >= market.resolveAt - 60;
+
+// The arbiter key is named after who FUNDS the escrow, so the oracle can tell
+// the funder's side from the contract alone.
+const arbiterFor = (market: Market, funderSide: Side): string =>
+  funderSide === 'YES' ? market.yesKey : market.noKey;
+const secondsLeft = (market: Market): number =>
+  Math.max(60, Math.floor(market.resolveAt - Date.now() / 1000));
+
+export function useTrading() {
+  const { escrow } = useWallet();
+  const { secret, publish } = useNostr();
+  const notify = useToast();
+  const matches = useSelector((state: RootState) => state.market.matches);
+  const [busy, setBusy] = useState(false);
+
+  const run = useCallback(
+    async (action: () => Promise<void>, successMessage: string) => {
+      setBusy(true);
+      try {
+        await action();
+        notify(successMessage);
+      } catch (error) {
+        notify(error instanceof Error ? error.message : 'Something went wrong', 'error');
+      } finally {
+        setBusy(false);
+      }
+    },
+    [notify],
+  );
+
+  const requireEscrow = () => {
+    if (!escrow) throw new Error('Join a federation first');
+    return escrow;
+  };
+
+  const createMarket = (question: string, minutes: number) =>
+    run(async () => {
+      const id = crypto.randomUUID().slice(0, 8);
+      await publish(
+        KIND.market,
+        {
+          id,
+          question,
+          resolveAt: Math.floor(Date.now() / 1000) + minutes * 60,
+          yesKey: deriveKey(secret, `o:${id}:YES`).pub,
+          noKey: deriveKey(secret, `o:${id}:NO`).pub,
+        },
+        [['d', id]],
+      );
+    }, 'Market created. You are its oracle.');
+
+  const placeOrder = (market: Market, side: Side, price: number, stake: number) =>
+    run(async () => {
+      if (isClosed(market)) throw new Error('Trading on this market has closed');
+      if (price < 1 || price > 99) throw new Error('Price must be between 1 and 99 cents');
+      if (stake < 10) throw new Error('Stake at least 10 sats');
+      const id = crypto.randomUUID().slice(0, 8);
+      await publish(
+        KIND.order,
+        { id, market: market.id, side, price, stake, key: deriveKey(secret, `order:${id}`).pub },
+        [['d', id]],
+      );
+    }, 'Order posted');
+
+  // The taker funds first. The maker verifies that escrow before locking their own.
+  const takeOrder = (market: Market, order: Order) =>
+    run(async () => {
+      if (isClosed(market)) throw new Error('Trading on this market has closed');
+      const key = deriveKey(secret, `take:${order.id}`);
+      const escrowB = await requireEscrow().create({
+        funder: key,
+        recipient: order.key,
+        arbiter: arbiterFor(market, otherSide(order.side)),
+        sats: takerStake(order.stake, order.price),
+        secs: secondsLeft(market),
+      });
+      await publish(KIND.take, { order: order.id, key: key.pub, escrowB }, [['p', order.maker]]);
+    }, 'Funds locked. Waiting for the maker to accept.');
+
+  const acceptTake = (market: Market, order: Order, take: Take) =>
+    run(async () => {
+      const service = requireEscrow();
+      if (matches[order.id]) throw new Error('This order is already matched');
+      const theirs = await service.get(take.escrowB);
+      const matchesOrder =
+        theirs &&
+        xonly(theirs.recipient) === xonly(order.key) &&
+        xonly(theirs.arbiter) === xonly(arbiterFor(market, otherSide(order.side))) &&
+        theirs.sats >= takerStake(order.stake, order.price);
+      if (!matchesOrder) throw new Error('The taker escrow does not match this order');
+      const escrowA = await service.create({
+        funder: deriveKey(secret, `order:${order.id}`),
+        recipient: take.key,
+        arbiter: arbiterFor(market, order.side),
+        sats: order.stake,
+        secs: secondsLeft(market),
+      });
+      await publish(KIND.match, { order: order.id, take: take.id, escrowA }, [['p', take.taker]]);
+    }, 'Bet matched. Both sides are locked.');
+
+  const attest = (market: Market, outcome: Side) =>
+    run(
+      () => publish(KIND.attest, { market: market.id, outcome }, [['d', market.id]]),
+      `Result published: ${outcome}`,
+    );
+
+  // Oracle: rule on every disputed escrow of this market once the result is known.
+  const ruleDisputes = (market: Market, result: Side) =>
+    run(async () => {
+      const service = requireEscrow();
+      for (const funderSide of ['YES', 'NO'] as Side[]) {
+        const key = deriveKey(secret, `o:${market.id}:${funderSide}`);
+        for (const contract of await service.listByKey(key.pub)) {
+          if (contract.status !== 'Disputed') continue;
+          await service.rule(contract.id, funderSide === result ? 'Refund' : 'Release', key);
+        }
+      }
+    }, 'Rulings submitted');
+
+  // Player: bring in the arbiter, then claim whatever the oracle has ruled.
+  const collect = (order: Order, match: Match, take: Take, asMaker: boolean) =>
+    run(async () => {
+      const service = requireEscrow();
+      const key = deriveKey(secret, asMaker ? `order:${order.id}` : `take:${order.id}`);
+      const ids = [match.escrowA, take.escrowB];
+      for (const id of ids) await service.engage(id, key).catch(() => undefined);
+      let claimed = 0;
+      for (const id of ids) {
+        await service
+          .claim(id, key)
+          .then(() => claimed++)
+          .catch(() => undefined);
+      }
+      if (claimed === 0) throw new Error('Nothing to claim yet. The oracle still has to rule.');
+    }, 'Payout claimed');
+
+  return { busy, createMarket, placeOrder, takeOrder, acceptTake, attest, ruleDisputes, collect };
+}

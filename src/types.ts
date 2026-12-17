@@ -1,0 +1,60 @@
+export type Side = 'YES' | 'NO';
+export type Outcome = 'Release' | 'Refund';
+
+// Nostr event kinds used by the market. Everything is tagged t=hunch.
+export const KIND = { market: 30910, order: 30911, take: 9910, match: 9911, attest: 9912 } as const;
+
+export interface Market {
+  id: string;
+  question: string;
+  resolveAt: number;
+  yesKey: string; // arbiter key for escrows funded by a YES backer
+  noKey: string; // arbiter key for escrows funded by a NO backer
+  oracle: string; // nostr pubkey of the market creator
+}
+
+export interface Order {
+  id: string;
+  market: string;
+  side: Side;
+  price: number; // cents, probability of the maker's side
+  stake: number; // sats the maker locks
+  key: string; // maker's escrow key for this order
+  maker: string;
+}
+
+export interface Take {
+  id: string;
+  order: string;
+  key: string;
+  escrowB: string;
+  taker: string;
+}
+
+export interface Match {
+  order: string;
+  take: string;
+  escrowA: string;
+  author: string;
+}
+
+export interface Attest {
+  market: string;
+  outcome: Side;
+  author: string;
+}
+
+export interface Contract {
+  id: string;
+  status: string;
+  funder: string;
+  recipient: string;
+  arbiter: string;
+  sats: number;
+  timeout: number;
+}
+
+export interface Key {
+  sk: Uint8Array;
+  pub: string;
+}
