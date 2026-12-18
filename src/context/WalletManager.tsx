@@ -46,13 +46,23 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (!wallet) return;
-    const refresh = async () => {
-      const msats = await wallet.balance.getBalance();
-      setBalanceSats(Math.floor(Number(msats) / 1000));
+    let disposed = false;
+    let cancel: (() => void) | undefined;
+
+    Promise.resolve(
+      wallet.balance.subscribeBalance(
+        (msats) => setBalanceSats(Math.floor(Number(msats) / 1000)),
+        (error) => console.error("Balance subscription failed", error),
+      ),
+    ).then((stop) => {
+      if (disposed) stop();
+      else cancel = stop;
+    });
+
+    return () => {
+      disposed = true;
+      cancel?.();
     };
-    refresh().catch(() => undefined);
-    const timer = setInterval(() => refresh().catch(() => undefined), 4000);
-    return () => clearInterval(timer);
   }, [wallet]);
 
   const join = useCallback(async (inviteCode: string) => {
