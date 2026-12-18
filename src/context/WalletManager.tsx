@@ -1,13 +1,33 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
-import { createEscrowService, type EscrowService } from '../services/EscrowService';
-import { joinFederation, openExistingWallet, type FedimintWallet } from '../lib/sdk';
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
+import {
+  createEscrowService,
+  type EscrowService,
+} from "../services/EscrowService";
+import {
+  joinFederation,
+  openExistingWallet,
+  type FedimintWallet,
+} from "../lib/sdk";
+import type { CancelFunction, CreateBolt11Response } from "@fedimint/core-web";
 
 interface WalletContextValue {
   wallet: FedimintWallet | null;
   escrow: EscrowService | null;
   balanceSats: number;
   join: (inviteCode: string) => Promise<void>;
-  deposit: (ecashNotes: string) => Promise<void>;
+  createDepositInvoice: (sats: number) => Promise<CreateBolt11Response>;
+  watchDeposit: (
+    operationId: string,
+    onPaid: () => void,
+    onFailed: (reason: string) => void,
+  ) => Promise<CancelFunction>;
 }
 
 const WalletContext = createContext<WalletContextValue | null>(null);
@@ -20,7 +40,7 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     openExistingWallet()
       .then(setWallet)
-      .catch((error) => console.error('Could not open the wallet', error))
+      .catch((error) => console.error("Could not open the wallet", error))
       .finally(() => setReady(true));
   }, []);
 
@@ -39,22 +59,62 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
     setWallet(await joinFederation(inviteCode));
   }, []);
 
-  const deposit = useCallback(
-    async (ecashNotes: string) => {
-      if (!wallet) throw new Error('Join a federation first');
-      await wallet.mint.redeemEcash(ecashNotes);
+  const createDepositInvoice = useCallback(
+    async (sats: number) => {
+      if (!wallet) throw new Error("Join a federation first");
+      return wallet.lightning.createInvoice(
+        sats * 1000,
+        `Hunch deposit of ${sats} sats`,
+      );
     },
     [wallet],
   );
 
-  const escrow = useMemo(() => (wallet ? createEscrowService(wallet) : null), [wallet]);
+  // Resolves to the unsubscribe function once the stream is open.
+  const watchDeposit = useCallback(
+    async (
+      operationId: string,
+      onPaid: () => void,
+      onFailed: (reason: string) => void,
+    ) => {
+      if (!wallet) throw new Error("Join a federation first");
+      return wallet.lightning.subscribeLnReceive(
+        operationId,
+        (state) => {
+          if (state === "claimed") onPaid();
+          else if (typeof state === "object" && "canceled" in state)
+            onFailed(state.canceled.reason);
+        },
+        onFailed,
+      );
+    },
+    [wallet],
+  );
+
+  const escrow = useMemo(
+    () => (wallet ? createEscrowService(wallet) : null),
+    [wallet],
+  );
 
   if (!ready) {
-    return <div className="grid min-h-screen place-items-center text-slate-500">Opening wallet…</div>;
+    return (
+      <div className="grid min-h-screen place-items-center text-slate-500">
+        Opening wallet…
+      </div>
+    );
   }
 
   return (
-    <WalletContext.Provider value={{ wallet, escrow, balanceSats, join, deposit }}>
+    <WalletContext.Provider
+      value={{
+        wallet,
+        escrow,
+        balanceSats,
+        join,
+        createDepositInvoice,
+        watchDeposit,
+      }}
+    >
       {children}
     </WalletContext.Provider>
   );
@@ -62,6 +122,6 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
 
 export function useWallet() {
   const value = useContext(WalletContext);
-  if (!value) throw new Error('useWallet must be used inside WalletProvider');
+  if (!value) throw new Error("useWallet must be used inside WalletProvider");
   return value;
 }
