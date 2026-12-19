@@ -170,28 +170,41 @@ export function useTrading() {
       }
     }, "Rulings submitted");
 
-  // Player: bring in the arbiter where the escrow is still waiting, then claim what the oracle ruled.
+  // Player: move each escrow forward. Bring in the oracle, trigger the fallback if the oracle
+  // missed its deadline, then claim whatever has been written to a claim pool.
   const collect = (order: Order, match: Match, take: Take, asMaker: boolean) =>
     run(async () => {
       const service = requireEscrow();
       const key = keyFor(asMaker ? `order:${order.id}` : `take:${order.id}`);
       const ids = [match.escrowA, take.escrowB];
+      const now = Date.now() / 1000;
+      let acted = false;
 
       for (const id of ids) {
-        if ((await service.get(id))?.status === "Active")
+        const contract = await service.get(id);
+        if (contract?.status === "Active" && now >= contract.timeout) {
           await service.engage(id, key);
+          acted = true;
+        } else if (
+          contract?.status === "Disputed" &&
+          contract.resolveBy !== undefined &&
+          now > contract.resolveBy
+        ) {
+          await service.fallback(id, key);
+          acted = true;
+        }
       }
 
-      let claimed = 0;
       for (const id of ids) {
         if ((await service.claimable(id, key)) > 0) {
           await service.claim(id, key);
-          claimed++;
+          acted = true;
         }
       }
-      if (claimed === 0)
-        throw new Error("Nothing to claim yet. The oracle still has to rule.");
-    }, "Payout claimed");
+
+      if (!acted)
+        throw new Error("Nothing to do yet. Waiting for the oracle to rule.");
+    }, "Done");
 
   return {
     busy,

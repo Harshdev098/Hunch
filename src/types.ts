@@ -59,6 +59,7 @@ export interface Contract {
   arbiter: string;
   sats: number;
   timeout: number;
+  resolveBy?: number; // only set while the contract is Disputed
 }
 
 export interface Key {

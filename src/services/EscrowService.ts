@@ -25,6 +25,7 @@ export interface EscrowService {
   engage(id: string, party: Key): Promise<void>;
   rule(id: string, outcome: Outcome, arbiter: Key): Promise<void>;
   claim(id: string, key: Key): Promise<void>;
+  fallback(id: string, party: Key): Promise<void>;
 }
 
 const toContract = (c: EscrowContract): Contract => ({
@@ -35,8 +36,11 @@ const toContract = (c: EscrowContract): Contract => ({
   arbiter: c.arbiter_key,
   sats: Number(c.amount) / 1000,
   timeout: c.timeout,
+  resolveBy:
+    typeof c.status === "object" && "Disputed" in c.status
+      ? c.status.Disputed.resolve_by
+      : undefined,
 });
-
 const WAIT_MS = 60_000;
 
 // The module's subscribe* methods stream states for an operation. Wait for the state we need,
@@ -181,6 +185,19 @@ export function createEscrowService(wallet: Wallet): EscrowService {
         escrow.subscribeClaimPayout.bind(escrow),
         operationId,
         (s) => s === "Claimed",
+      );
+    },
+
+    // After resolve_by the module applies the contract's fallback. Ours is Refund, which writes a claim pool.
+    async fallback(id, party) {
+      const operationId = await escrow.triggerFallback(
+        id,
+        await delegate(id, party, "ResolveFallbackPolicy"),
+      );
+      await untilState(
+        escrow.subscribeEscrowResolution.bind(escrow),
+        operationId,
+        (s) => s === "Refunded" || s === "Split" || s === "Disputed",
       );
     },
   };

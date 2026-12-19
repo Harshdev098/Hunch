@@ -3,10 +3,32 @@ import { Link } from "react-router";
 import { useNostr } from "../context/Nostr";
 import { useWallet } from "../context/WalletManager";
 import { otherSide, takerStake, useTrading } from "../hooks/useTrading";
-import type { Market, Match, Order, Side, Take } from "../types";
+import type { Contract, Market, Match, Order, Side, Take } from "../types";
 import { Button, Card, SideBadge } from "./ui";
 
 const FINAL = ["Released", "Refunded", "Split"];
+
+// What the player can do next, read from the escrow states. Null means nothing to do right now.
+function nextAction(
+  contracts: (Contract | null)[],
+  claimable: number,
+): string | null {
+  const now = Date.now() / 1000;
+  if (claimable > 0) return `Claim ${claimable} sats`;
+  if (contracts.some((c) => c?.status === "Active" && now >= c.timeout))
+    return "Bring in the oracle";
+  if (
+    contracts.some(
+      (c) =>
+        c?.status === "Disputed" &&
+        c.resolveBy !== undefined &&
+        now > c.resolveBy,
+    )
+  ) {
+    return "Oracle is silent: refund the bet";
+  }
+  return null;
+}
 
 interface BetRowProps {
   market: Market;
@@ -28,9 +50,9 @@ export function BetRow({
   const { escrow } = useWallet();
   const { keyFor } = useNostr();
   const { collect, busy } = useTrading();
-  const [status, setStatus] = useState("checking…");
+  const [contracts, setContracts] = useState<(Contract | null)[]>([]);
   const [claimable, setClaimable] = useState(0);
-  const [version, setVersion] = useState(0); // bump to refetch, e.g. after Collect
+  const [version, setVersion] = useState(0); // bump to refetch, e.g. after an action
 
   const mySide = asMaker ? order.side : otherSide(order.side);
   const myStake = asMaker ? order.stake : takerStake(order.stake, order.price);
@@ -40,6 +62,10 @@ export function BetRow({
     : result === mySide
       ? "You won"
       : "You lost";
+  const action = nextAction(contracts, claimable);
+  const settled =
+    contracts.length > 0 &&
+    contracts.every((c) => c && FINAL.includes(c.status));
 
   useEffect(() => {
     if (!escrow) return;
@@ -47,14 +73,14 @@ export function BetRow({
     const ids = [match.escrowA, take.escrowB];
 
     const refresh = async () => {
-      const contracts = await Promise.all(ids.map((id) => escrow.get(id)));
+      const loaded = await Promise.all(ids.map((id) => escrow.get(id)));
       const amounts = await Promise.all(
         ids.map((id) => escrow.claimable(id, key)),
       );
-      setStatus(contracts.map((c) => c?.status ?? "?").join(" / "));
+      setContracts(loaded);
       setClaimable(amounts.reduce((sum, amount) => sum + amount, 0));
       // Resolved contracts never change again, so stop asking.
-      if (contracts.every((c) => c && FINAL.includes(c.status)))
+      if (loaded.every((c) => c && FINAL.includes(c.status)))
         clearInterval(timer);
     };
 
@@ -75,8 +101,10 @@ export function BetRow({
       <span className="text-sm text-slate-500">
         {myStake} sats in · pays {pot} · {outcome}
       </span>
-      <span className="text-xs text-slate-400">escrows {status}</span>
-      {result && (
+      <span className="text-xs text-slate-400">
+        escrows {contracts.map((c) => c?.status ?? "?").join(" / ")}
+      </span>
+      {action ? (
         <Button
           disabled={busy}
           onClick={() =>
@@ -85,12 +113,16 @@ export function BetRow({
             )
           }
         >
-          {claimable > 0
-            ? `Claim ${claimable} sats`
-            : result === mySide
-              ? "Collect winnings"
-              : "Collect what is left"}
+          {action}
         </Button>
+      ) : (
+        <span className="text-xs text-slate-400">
+          {settled
+            ? "Settled"
+            : result
+              ? "Waiting for the oracle"
+              : "Waiting for the result"}
+        </span>
       )}
     </Card>
   );
