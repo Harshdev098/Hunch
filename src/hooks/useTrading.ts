@@ -57,7 +57,7 @@ export function useTrading() {
     return escrow;
   };
 
-  const createMarket = (question: string, minutes: number) =>
+  const createMarket = (question: string, minutes: number, category: string) =>
     run(async () => {
       const id = crypto.randomUUID().slice(0, 8);
       await publish(
@@ -65,6 +65,7 @@ export function useTrading() {
         {
           id,
           question,
+          category,
           resolveAt: Math.floor(Date.now() / 1000) + minutes * 60,
           yesKey: keyFor(`o:${id}:YES`).pub,
           noKey: keyFor(`o:${id}:NO`).pub,
