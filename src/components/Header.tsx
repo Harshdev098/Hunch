@@ -30,6 +30,9 @@ export function Header() {
           <NavLink to="/bets" className={navClass}>
             My bets
           </NavLink>
+          <NavLink to="/escrows" className={navClass}>
+            Escrows
+          </NavLink>
         </nav>
         <div className="ml-auto flex items-center gap-2">
           {pubkey && (

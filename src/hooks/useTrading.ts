@@ -169,20 +169,24 @@ export function useTrading() {
       }
     }, "Rulings submitted");
 
-  // Player: bring in the arbiter, then claim whatever the oracle has ruled.
+  // Player: bring in the arbiter where the escrow is still waiting, then claim what the oracle ruled.
   const collect = (order: Order, match: Match, take: Take, asMaker: boolean) =>
     run(async () => {
       const service = requireEscrow();
       const key = keyFor(asMaker ? `order:${order.id}` : `take:${order.id}`);
       const ids = [match.escrowA, take.escrowB];
-      for (const id of ids)
-        await service.engage(id, key).catch(() => undefined);
+
+      for (const id of ids) {
+        if ((await service.get(id))?.status === "Active")
+          await service.engage(id, key);
+      }
+
       let claimed = 0;
       for (const id of ids) {
-        await service
-          .claim(id, key)
-          .then(() => claimed++)
-          .catch(() => undefined);
+        if ((await service.claimable(id, key)) > 0) {
+          await service.claim(id, key);
+          claimed++;
+        }
       }
       if (claimed === 0)
         throw new Error("Nothing to claim yet. The oracle still has to rule.");

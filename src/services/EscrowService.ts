@@ -1,9 +1,10 @@
-import type { SigningKind, Wallet } from "@fedimint/core-web";
+import type { ClaimPool, SigningKind, Wallet } from "@fedimint/core-web";
 import type { Contract, Key, Outcome } from "../types";
-import { signDigest } from "../utils/keys";
+import { signDigest, xonly } from "../utils/keys";
 
 type Escrow = Wallet["escrow"];
 type EscrowContract = NonNullable<Awaited<ReturnType<Escrow["getContract"]>>>;
+// types.ts does not export DelegationAction, so take it from SigningKind.
 type DelegationAction = Extract<
   SigningKind,
   { Delegation: unknown }
@@ -19,6 +20,8 @@ export interface EscrowService {
   }): Promise<string>;
   get(id: string): Promise<Contract | null>;
   listByKey(pub: string): Promise<Contract[]>;
+  claimPool(id: string): Promise<ClaimPool | null>;
+  claimable(id: string, key: Key): Promise<number>;
   engage(id: string, party: Key): Promise<void>;
   rule(id: string, outcome: Outcome, arbiter: Key): Promise<void>;
   claim(id: string, key: Key): Promise<void>;
@@ -33,6 +36,47 @@ const toContract = (c: EscrowContract): Contract => ({
   sats: Number(c.amount) / 1000,
   timeout: c.timeout,
 });
+
+const WAIT_MS = 60_000;
+
+// The module's subscribe* methods stream states for an operation. Wait for the state we need,
+// fail on a Failed state, and always unsubscribe.
+async function untilState<S extends string | { Failed: { reason: string } }>(
+  subscribe: (
+    operationId: string,
+    onState: (state: S) => void,
+    onError: (error: string) => void,
+  ) => unknown,
+  operationId: string,
+  isDone: (state: S) => boolean,
+): Promise<void> {
+  let finish!: () => void;
+  let fail!: (error: Error) => void;
+  const finished = new Promise<void>((resolve, reject) => {
+    finish = resolve;
+    fail = reject;
+  });
+  const timer = setTimeout(
+    () => fail(new Error("Timed out waiting for the federation")),
+    WAIT_MS,
+  );
+
+  const cancel = await subscribe(
+    operationId,
+    (state) => {
+      if (isDone(state)) finish();
+      else if (typeof state === "object") fail(new Error(state.Failed.reason));
+    },
+    (error) => fail(new Error(error)),
+  );
+
+  try {
+    await finished;
+  } finally {
+    clearTimeout(timer);
+    if (typeof cancel === "function") cancel();
+  }
+}
 
 export function createEscrowService(wallet: Wallet): EscrowService {
   const { escrow } = wallet;
@@ -72,6 +116,12 @@ export function createEscrowService(wallet: Wallet): EscrowService {
         resolutionPeriod: { secs: 3600, nanos: 0 },
         defaultFallback: "Refund", // a silent oracle voids the bet
       });
+      // Only return once the federation accepted it, so the other side can read the contract.
+      await untilState(
+        escrow.subscribeEscrowCreation.bind(escrow),
+        res.operation_id,
+        (s) => s === "Active",
+      );
       return res.escrow_id;
     },
 
@@ -84,25 +134,54 @@ export function createEscrowService(wallet: Wallet): EscrowService {
       return (await escrow.listEscrows({ pubkey: pub })).map(toContract);
     },
 
+    claimPool: (id) => escrow.getClaimPool(id),
+
+    // Keys are compared x-only, like the federation does.
+    async claimable(id, key) {
+      const pool = await escrow.getClaimPool(id);
+      const entry = pool?.claimer.find(
+        ([pub]) => xonly(pub) === xonly(key.pub),
+      );
+      return entry ? entry[1] / 1000 : 0;
+    },
+
     async engage(id, party) {
-      await escrow.engageArbiter(
+      const operationId = await escrow.engageArbiter(
         id,
         await delegate(id, party, "ArbiterEngaged", true),
+      );
+      await untilState(
+        escrow.subscribeEscrowResolution.bind(escrow),
+        operationId,
+        (s) => s === "Disputed",
       );
     },
 
     async rule(id, outcome, arbiter) {
       const { digest } = await escrow.digestToSign(id, { Resolution: outcome });
-      await escrow.submitArbiterDecision(
+      const operationId = await escrow.submitArbiterDecision(
         id,
         outcome,
         signDigest(digest, arbiter),
         await delegate(id, arbiter, "ArbiterOutcome"),
       );
+      await untilState(
+        escrow.subscribeEscrowResolution.bind(escrow),
+        operationId,
+        (s) => s === "Released" || s === "Refunded" || s === "Split",
+      );
     },
 
     async claim(id, key) {
-      await escrow.claimPayout(id, await delegate(id, key, "ClaimPayout"));
+      const operationId = await escrow.claimPayout(
+        id,
+        await delegate(id, key, "ClaimPayout"),
+      );
+      await untilState(
+        escrow.subscribeClaimPayout.bind(escrow),
+        operationId,
+        (s) => s === "Claimed",
+      );
     },
   };
 }
