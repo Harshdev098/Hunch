@@ -130,7 +130,7 @@ export function Markets() {
   );
 
   const submit = async () => {
-    await createMarket(question.trim(), Math.round(hours * 60), category);
+    await createMarket(question.trim(), Math.round(hours), category);
     setQuestion("");
     setCreating(false);
   };

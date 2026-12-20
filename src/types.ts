@@ -8,6 +8,7 @@ export const KIND = {
   take: 9910,
   match: 9911,
   attest: 9912,
+  settle: 9913,
 } as const;
 
 export interface Market {
@@ -18,6 +19,12 @@ export interface Market {
   noKey: string; // arbiter key for escrows funded by a NO backer
   oracle: string; // nostr pubkey of the market creator
   category?: string;
+}
+
+export interface Settlement {
+  take: string; // id of the take event this settles
+  author: string;
+  signatures: { escrow: string; outcome: Outcome; signature: string }[];
 }
 
 export interface Order {

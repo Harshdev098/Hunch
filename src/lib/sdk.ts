@@ -25,6 +25,7 @@ async function ensureMnemonic() {
 export async function openExistingWallet(): Promise<Wallet | null> {
   await ensureReady();
   const [first] = listClients();
+  (window as any).wallet = await openWallet(first.id);
   return first ? openWallet(first.id) : null;
 }
 

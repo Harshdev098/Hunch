@@ -5,6 +5,9 @@ import { useWallet } from "../context/WalletManager";
 import { otherSide, takerStake, useTrading } from "../hooks/useTrading";
 import type { Contract, Market, Match, Order, Side, Take } from "../types";
 import { Button, Card, SideBadge } from "./ui";
+import { useSelector } from "react-redux";
+import { settlementFor } from "../redux/slices/MarketSlice";
+import type { RootState } from "../redux/store";
 
 const FINAL = ["Released", "Refunded", "Split"];
 
@@ -48,8 +51,11 @@ export function BetRow({
   asMaker,
 }: BetRowProps) {
   const { escrow } = useWallet();
-  const { keyFor } = useNostr();
-  const { collect, busy } = useTrading();
+  const { pubkey, keyFor } = useNostr();
+  const { collect, concede, applySettlement, busy } = useTrading();
+  const settlement = useSelector((state: RootState) =>
+    settlementFor(state.market.settlements, order, take),
+  );
   const [contracts, setContracts] = useState<(Contract | null)[]>([]);
   const [claimable, setClaimable] = useState(0);
   const [version, setVersion] = useState(0); // bump to refetch, e.g. after an action
@@ -66,6 +72,9 @@ export function BetRow({
   const settled =
     contracts.length > 0 &&
     contracts.every((c) => c && FINAL.includes(c.status));
+
+  const bothActive =
+    contracts.length === 2 && contracts.every((c) => c?.status === "Active");
 
   useEffect(() => {
     if (!escrow) return;
@@ -104,6 +113,28 @@ export function BetRow({
       <span className="text-xs text-slate-400">
         escrows {contracts.map((c) => c?.status ?? "?").join(" / ")}
       </span>
+      {bothActive && settlement && settlement.author !== pubkey && (
+        <Button
+          variant="yes"
+          disabled={busy}
+          onClick={() =>
+            applySettlement(order, settlement, asMaker).then(() =>
+              setVersion((v) => v + 1),
+            )
+          }
+        >
+          Accept concession
+        </Button>
+      )}
+      {bothActive && result && result !== mySide && !settlement && (
+        <Button
+          variant="ghost"
+          disabled={busy}
+          onClick={() => concede(order, match, take, asMaker)}
+        >
+          Concede (no oracle needed)
+        </Button>
+      )}
       {action ? (
         <Button
           disabled={busy}

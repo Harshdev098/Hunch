@@ -11,6 +11,7 @@ import {
   type Order,
   type Side,
   type Take,
+  type Settlement,
 } from "../types";
 import { xonly } from "../utils/keys";
 
@@ -129,6 +130,7 @@ export function useTrading() {
         xonly(theirs.recipient) === xonly(order.key) &&
         xonly(theirs.arbiter) ===
           xonly(arbiterFor(market, otherSide(order.side))) &&
+        theirs.status === "Active" &&
         theirs.sats >= takerStake(order.stake, order.price);
       if (!matchesOrder)
         throw new Error("The taker escrow does not match this order");
@@ -206,6 +208,69 @@ export function useTrading() {
         throw new Error("Nothing to do yet. Waiting for the oracle to rule.");
     }, "Done");
 
+  // The loser hands the winner two signatures: release the loser's escrow, refund the winner's.
+  // No oracle, no fee, no waiting.
+  const concede = (order: Order, match: Match, take: Take, asMaker: boolean) =>
+    run(async () => {
+      const service = requireEscrow();
+      const key = keyFor(asMaker ? `order:${order.id}` : `take:${order.id}`);
+      const mine = asMaker ? match.escrowA : take.escrowB; // I fund this one
+      const theirs = asMaker ? take.escrowB : match.escrowA; // they fund this one, I am the recipient
+      await publish(
+        KIND.settle,
+        {
+          take: take.id,
+          signatures: [
+            {
+              escrow: mine,
+              outcome: "Release",
+              signature: await service.signResolution(mine, "Release", key),
+            },
+            {
+              escrow: theirs,
+              outcome: "Refund",
+              signature: await service.signResolution(theirs, "Refund", key),
+            },
+          ],
+        },
+        [["p", asMaker ? take.taker : order.maker]],
+      );
+    }, "Concession sent. The winner can now collect.");
+
+  // The maker is the recipient of the taker's escrow, so their Refund signature lets the taker take it back.
+  const declineTake = (order: Order, take: Take) =>
+    run(async () => {
+      const service = requireEscrow();
+      const signature = await service.signResolution(
+        take.escrowB,
+        "Refund",
+        keyFor(`order:${order.id}`),
+      );
+      await publish(
+        KIND.settle,
+        {
+          take: take.id,
+          signatures: [{ escrow: take.escrowB, outcome: "Refund", signature }],
+        },
+        [["p", take.taker]],
+      );
+    }, "Take declined. The taker can recover their stake.");
+
+  // Submit the other player's signatures with our own key.
+  const applySettlement = (
+    order: Order,
+    settlement: Settlement,
+    asMaker: boolean,
+  ) =>
+    run(async () => {
+      const service = requireEscrow();
+      const key = keyFor(asMaker ? `order:${order.id}` : `take:${order.id}`);
+      for (const { escrow: escrowId, signature } of settlement.signatures) {
+        if ((await service.get(escrowId))?.status !== "Active") continue; // already resolved
+        await service.resolve(escrowId, signature, key);
+      }
+    }, "Settled");
+
   return {
     busy,
     createMarket,
@@ -215,5 +280,8 @@ export function useTrading() {
     attest,
     ruleDisputes,
     collect,
+    applySettlement,
+    declineTake,
+    concede,
   };
 }

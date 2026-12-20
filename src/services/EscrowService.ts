@@ -26,6 +26,8 @@ export interface EscrowService {
   rule(id: string, outcome: Outcome, arbiter: Key): Promise<void>;
   claim(id: string, key: Key): Promise<void>;
   fallback(id: string, party: Key): Promise<void>;
+  signResolution(id: string, outcome: Outcome, key: Key): Promise<string>;
+  resolve(id: string, signature: string, key: Key): Promise<void>;
 }
 
 const toContract = (c: EscrowContract): Contract => ({
@@ -107,6 +109,12 @@ export function createEscrowService(wallet: Wallet): EscrowService {
     };
   }
 
+  // The signature one player hands to the other: Release from a funder, Refund from a recipient.
+  async function signResolution(id: string, outcome: Outcome, key: Key) {
+    const { digest } = await escrow.digestToSign(id, { Resolution: outcome });
+    return signDigest(digest, key);
+  }
+
   return {
     async create({ funder, recipient, arbiter, sats, secs }) {
       const res = await escrow.createContract({
@@ -162,11 +170,10 @@ export function createEscrowService(wallet: Wallet): EscrowService {
     },
 
     async rule(id, outcome, arbiter) {
-      const { digest } = await escrow.digestToSign(id, { Resolution: outcome });
       const operationId = await escrow.submitArbiterDecision(
         id,
         outcome,
-        signDigest(digest, arbiter),
+        await signResolution(id, outcome, arbiter),
         await delegate(id, arbiter, "ArbiterOutcome"),
       );
       await untilState(
@@ -185,6 +192,28 @@ export function createEscrowService(wallet: Wallet): EscrowService {
         escrow.subscribeClaimPayout.bind(escrow),
         operationId,
         (s) => s === "Claimed",
+      );
+    },
+
+    signResolution,
+
+    // The recipient collects a funder's Release, the funder collects a recipient's Refund.
+    async resolve(id, signature, key) {
+      const contract = await escrow.getContract(id);
+      if (!contract) throw new Error("Escrow not found");
+      const action: DelegationAction =
+        xonly(contract.recipient_key) === xonly(key.pub)
+          ? "FunderRelease"
+          : "RecipientRefund";
+      const operationId = await escrow.resolveEscrow(
+        id,
+        signature,
+        await delegate(id, key, action),
+      );
+      await untilState(
+        escrow.subscribeEscrowResolution.bind(escrow),
+        operationId,
+        (s) => s === "Released" || s === "Refunded",
       );
     },
 
