@@ -16,7 +16,8 @@ export interface EscrowService {
     recipient: string;
     arbiter: string;
     sats: number;
-    secs: number;
+    secs: number; // locked until now + secs
+    resolutionSecs: number; // oracle ruling window once brought in
   }): Promise<string>;
   get(id: string): Promise<Contract | null>;
   listByKey(pub: string): Promise<Contract[]>;
@@ -30,9 +31,12 @@ export interface EscrowService {
   resolve(id: string, signature: string, key: Key): Promise<void>;
 }
 
+const statusName = (status: EscrowContract["status"]) =>
+  typeof status === "string" ? status : Object.keys(status)[0];
+
 const toContract = (c: EscrowContract): Contract => ({
   id: c.escrow_id,
-  status: typeof c.status === "string" ? c.status : Object.keys(c.status)[0],
+  status: statusName(c.status),
   funder: c.funder_key,
   recipient: c.recipient_key,
   arbiter: c.arbiter_key,
@@ -42,7 +46,14 @@ const toContract = (c: EscrowContract): Contract => ({
     typeof c.status === "object" && "Disputed" in c.status
       ? c.status.Disputed.resolve_by
       : undefined,
+  resolutionPeriod: c.resolution_period,
+  fallback:
+    typeof c.default_fallback === "string"
+      ? c.default_fallback
+      : Object.keys(c.default_fallback)[0],
+  arbiterFee: Number(c.arbiter_fee) / 1000,
 });
+
 const WAIT_MS = 60_000;
 
 // The module's subscribe* methods stream states for an operation. Wait for the state we need,
@@ -116,7 +127,7 @@ export function createEscrowService(wallet: Wallet): EscrowService {
   }
 
   return {
-    async create({ funder, recipient, arbiter, sats, secs }) {
+    async create({ funder, recipient, arbiter, sats, secs, resolutionSecs }) {
       const res = await escrow.createContract({
         funderKey: funder.pub,
         recipientKey: recipient,
@@ -125,7 +136,7 @@ export function createEscrowService(wallet: Wallet): EscrowService {
         amountMsats: sats * 1000,
         timeout: { secs, nanos: 0 },
         arbiterFeeKeys: [],
-        resolutionPeriod: { secs: 3600, nanos: 0 },
+        resolutionPeriod: { secs: resolutionSecs, nanos: 0 },
         defaultFallback: "Refund", // a silent oracle voids the bet
       });
       // Only return once the federation accepted it, so the other side can read the contract.
@@ -195,6 +206,19 @@ export function createEscrowService(wallet: Wallet): EscrowService {
       );
     },
 
+    // After resolve_by the module applies the contract's fallback. Ours is Refund, which writes a claim pool.
+    async fallback(id, party) {
+      const operationId = await escrow.triggerFallback(
+        id,
+        await delegate(id, party, "ResolveFallbackPolicy"),
+      );
+      await untilState(
+        escrow.subscribeEscrowResolution.bind(escrow),
+        operationId,
+        (s) => s === "Refunded" || s === "Split" || s === "Disputed",
+      );
+    },
+
     signResolution,
 
     // The recipient collects a funder's Release, the funder collects a recipient's Refund.
@@ -214,19 +238,6 @@ export function createEscrowService(wallet: Wallet): EscrowService {
         escrow.subscribeEscrowResolution.bind(escrow),
         operationId,
         (s) => s === "Released" || s === "Refunded",
-      );
-    },
-
-    // After resolve_by the module applies the contract's fallback. Ours is Refund, which writes a claim pool.
-    async fallback(id, party) {
-      const operationId = await escrow.triggerFallback(
-        id,
-        await delegate(id, party, "ResolveFallbackPolicy"),
-      );
-      await untilState(
-        escrow.subscribeEscrowResolution.bind(escrow),
-        operationId,
-        (s) => s === "Refunded" || s === "Split" || s === "Disputed",
       );
     },
   };

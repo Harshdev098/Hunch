@@ -87,15 +87,15 @@ export function MarketDetail() {
             your take · waiting for the maker
           </span>
         )}
-        {myTake && declined && declineSettlement && (
-          <Button
-            variant="brand"
-            disabled={busy}
-            onClick={() => applySettlement(order, declineSettlement, false)}
-          >
-            Declined: recover {counter} sats
-          </Button>
-        )}
+        // {myTake && declined && declineSettlement && (
+        //   <Button
+        //     variant="brand"
+        //     disabled={busy}
+        //     onClick={() => applySettlement(order, declineSettlement, false)}
+        //   >
+        //     Declined: recover {counter} sats
+        //   </Button>
+        // )}
         {mine &&
           pending.map((take) => (
             <span key={take.id} className="flex gap-2">

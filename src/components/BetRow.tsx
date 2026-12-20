@@ -118,9 +118,10 @@ export function BetRow({
           variant="yes"
           disabled={busy}
           onClick={() =>
-            applySettlement(order, settlement, asMaker).then(() =>
-              setVersion((v) => v + 1),
-            )
+            applySettlement(
+              { market, order, match, take, result, asMaker },
+              settlement,
+            ).then(() => setVersion((v) => v + 1))
           }
         >
           Accept concession
@@ -130,7 +131,9 @@ export function BetRow({
         <Button
           variant="ghost"
           disabled={busy}
-          onClick={() => concede(order, match, take, asMaker)}
+          onClick={() =>
+            concede({ market, order, match, take, result, asMaker })
+          }
         >
           Concede (no oracle needed)
         </Button>
@@ -139,7 +142,7 @@ export function BetRow({
         <Button
           disabled={busy}
           onClick={() =>
-            collect(order, match, take, asMaker).then(() =>
+            collect({ market, order, match, take, result, asMaker }).then(() =>
               setVersion((v) => v + 1),
             )
           }

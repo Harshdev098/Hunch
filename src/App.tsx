@@ -10,8 +10,10 @@ import { MarketDetail } from "./pages/MarketDetail";
 import { Markets } from "./pages/Markets";
 import { Portfolio } from "./pages/Portfolio";
 import { Escrows } from "./pages/Escrows";
+import { useOracleAutopilot } from "./hooks/useOracleAutopilot";
 
 function Shell() {
+  useOracleAutopilot();
   const { wallet } = useWallet();
   const { status } = useNostr();
 

@@ -19,6 +19,7 @@ export interface Market {
   noKey: string; // arbiter key for escrows funded by a NO backer
   oracle: string; // nostr pubkey of the market creator
   category?: string;
+  rulingWindowSecs?: number; // how long the oracle has to rule once brought in
 }
 
 export interface Settlement {
@@ -67,6 +68,9 @@ export interface Contract {
   sats: number;
   timeout: number;
   resolveBy?: number; // only set while the contract is Disputed
+  resolutionPeriod: number; // seconds the oracle has to rule after being brought in
+  fallback: string; // what happens if the oracle stays silent
+  arbiterFee: number; // sats
 }
 
 export interface Key {
