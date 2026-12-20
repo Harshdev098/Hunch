@@ -9,12 +9,7 @@ import {
 import { useDispatch } from "react-redux";
 import type { Filter } from "nostr-tools";
 import { SimplePool } from "nostr-tools/pool";
-import {
-  derivedSigner,
-  extensionSigner,
-  hasExtension,
-  type Signer,
-} from "../lib/signer";
+import { connectExtension, type Signer } from "../lib/signer";
 import { ingest } from "../redux/slices/MarketSlice";
 import type { AppDispatch } from "../redux/store";
 import { KIND, type Key } from "../types";
@@ -26,15 +21,18 @@ const RELAYS = [
   "wss://nos.lol",
   "wss://relay.primal.net",
 ];
-const SIGNER_PREFERENCE = "hunch.signer"; // 'extension' or unset. Not a secret.
+const LOGIN_FLAG = "hunch.login"; // remembers that this browser signed in. Not a secret.
 const FILTER: Filter = { kinds: Object.values(KIND), "#t": ["hunch"] };
 
+type Status = "loading" | "loggedOut" | "ready";
+
 interface NostrContextValue {
+  status: Status;
   pubkey: string | null;
-  signerKind: Signer["kind"] | null;
   keyFor: (label: string) => Key;
   publish: (kind: number, content: object, tags?: string[][]) => Promise<void>;
-  connectExtension: () => Promise<void>;
+  login: () => Promise<void>;
+  logout: () => void;
 }
 
 const NostrContext = createContext<NostrContextValue | null>(null);
@@ -43,8 +41,11 @@ export function NostrProvider({ children }: { children: React.ReactNode }) {
   const dispatch = useDispatch<AppDispatch>();
   const { wallet } = useWallet();
   const pool = useMemo(() => new SimplePool(), []);
-  const [seed, setSeed] = useState<Uint8Array | null>(null);
   const [signer, setSigner] = useState<Signer | null>(null);
+  const [seed, setSeed] = useState<Uint8Array | null>(null);
+  const [restoring, setRestoring] = useState(
+    () => localStorage.getItem(LOGIN_FLAG) === "1",
+  );
 
   // Reading needs no identity, so the feed starts immediately.
   useEffect(() => {
@@ -54,24 +55,26 @@ export function NostrProvider({ children }: { children: React.ReactNode }) {
     return () => subscription.close();
   }, [pool, dispatch]);
 
-  // Once a wallet exists, derive the seed and pick who signs events.
+  // Returning users are signed in again without a click.
   useEffect(() => {
-    if (!wallet) return;
-    const setup = async () => {
-      const walletSeed = await loadSeed();
-      setSeed(walletSeed);
-      const wantsExtension =
-        localStorage.getItem(SIGNER_PREFERENCE) === "extension" &&
-        hasExtension();
-      setSigner(
-        wantsExtension
-          ? await extensionSigner()
-          : derivedSigner(deriveKey(walletSeed, "nostr").sk),
+    if (!restoring) return;
+    connectExtension()
+      .then(setSigner)
+      .catch(() => localStorage.removeItem(LOGIN_FLAG))
+      .finally(() => setRestoring(false));
+  }, [restoring]);
+
+  // Escrow keys come from the wallet recovery phrase, so they survive clearing the browser.
+  useEffect(() => {
+    if (!wallet) {
+      setSeed(null);
+      return;
+    }
+    loadSeed()
+      .then(setSeed)
+      .catch((error) =>
+        console.error("Could not derive the wallet keys", error),
       );
-    };
-    setup().catch((error) =>
-      console.error("Could not set up the Nostr identity", error),
-    );
   }, [wallet]);
 
   const keyFor = useCallback(
@@ -84,7 +87,7 @@ export function NostrProvider({ children }: { children: React.ReactNode }) {
 
   const publish = useCallback(
     async (kind: number, content: object, tags: string[][] = []) => {
-      if (!signer) throw new Error("Nostr identity is not ready yet");
+      if (!signer) throw new Error("Sign in with Nostr first");
       const event = await signer.signEvent({
         kind,
         created_at: Math.floor(Date.now() / 1000),
@@ -99,19 +102,27 @@ export function NostrProvider({ children }: { children: React.ReactNode }) {
     [signer, pool, dispatch],
   );
 
-  const connectExtension = useCallback(async () => {
-    setSigner(await extensionSigner());
-    localStorage.setItem(SIGNER_PREFERENCE, "extension");
+  const login = useCallback(async () => {
+    setSigner(await connectExtension());
+    localStorage.setItem(LOGIN_FLAG, "1");
   }, []);
+
+  const logout = useCallback(() => {
+    setSigner(null);
+    localStorage.removeItem(LOGIN_FLAG);
+  }, []);
+
+  const status: Status = restoring ? "loading" : signer ? "ready" : "loggedOut";
 
   return (
     <NostrContext.Provider
       value={{
+        status,
         pubkey: signer?.pubkey ?? null,
-        signerKind: signer?.kind ?? null,
         keyFor,
         publish,
-        connectExtension,
+        login,
+        logout,
       }}
     >
       {children}

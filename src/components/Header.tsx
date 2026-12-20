@@ -4,7 +4,7 @@ import { useWallet } from "../context/WalletManager";
 import { DepositDialog } from "./DepositDialog";
 import { Button } from "./ui";
 import { useNostr } from "../context/Nostr";
-import { hasExtension } from "../lib/signer";
+import { npubEncode } from "nostr-tools/nip19";
 
 const navClass = ({ isActive }: { isActive: boolean }) =>
   `rounded-lg px-3 py-1.5 text-sm font-semibold ${isActive ? "bg-white/15 text-white" : "text-slate-300 hover:text-white"}`;
@@ -12,7 +12,7 @@ const navClass = ({ isActive }: { isActive: boolean }) =>
 export function Header() {
   const { balanceSats } = useWallet();
   const [depositOpen, setDepositOpen] = useState(false);
-  const { pubkey, signerKind, connectExtension } = useNostr();
+  const { pubkey, logout } = useNostr();
 
   return (
     <header className="bg-ink">
@@ -36,15 +36,10 @@ export function Header() {
         </nav>
         <div className="ml-auto flex items-center gap-2">
           {pubkey && (
-            <span className="hidden text-xs text-slate-300 sm:inline">
-              npub {pubkey.slice(0, 8)}…
-            </span>
-          )}
-          {signerKind === "derived" && hasExtension() && (
-            <Button variant="ghost" onClick={connectExtension}>
-              Use Nostr extension
+            <Button variant="ghost" onClick={logout}>
+              {npubEncode(pubkey).slice(0, 12)}… · Log out
             </Button>
-          )}
+          )}{" "}
           <span className="rounded-full bg-white/10 px-3 py-1 text-sm font-semibold text-white">
             {balanceSats.toLocaleString()} sats
           </span>
