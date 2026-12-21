@@ -11,6 +11,7 @@ import { Markets } from "./pages/Markets";
 import { Portfolio } from "./pages/Portfolio";
 import { Escrows } from "./pages/Escrows";
 import { useOracleAutopilot } from "./hooks/useOracleAutopilot";
+import { BetDetail } from "./pages/BetDetail";
 
 function Shell() {
   useOracleAutopilot();
@@ -34,6 +35,7 @@ function Shell() {
           <Route path="/market/:id" element={<MarketDetail />} />
           <Route path="/bets" element={<Portfolio />} />
           <Route path="/escrows" element={<Escrows />} />
+          <Route path="/bet/:orderId" element={<BetDetail />} />
         </Routes>
       </main>
     </>

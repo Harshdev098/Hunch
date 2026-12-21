@@ -6,14 +6,10 @@ import { useToast } from "../context/Toast";
 import { useWallet } from "../context/WalletManager";
 import type { RootState } from "../redux/store";
 import type { Contract } from "../types";
+import { Link } from "react-router";
+import { selectBets, type Bet } from "../redux/slices/MarketSlice";
 
-function ContractCard({
-  contract,
-  note,
-}: {
-  contract: Contract;
-  note?: string;
-}) {
+function ContractCard({ contract, bet }: { contract: Contract; bet?: Bet }) {
   return (
     <Card className="grid gap-1 text-sm">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -23,14 +19,20 @@ function ContractCard({
         </span>
       </div>
       <p>
-        <b>{contract.sats}</b> sats · timeout{" "}
+        <b>{contract.sats}</b> sats · locked until{" "}
         {new Date(contract.timeout * 1000).toLocaleString()}
       </p>
-      {note && <p className="text-slate-500">{note}</p>}
+      {bet && (
+        <p className="text-slate-500">
+          Escrow {bet.match.escrowA === contract.id ? "A" : "B"} of your bet on{" "}
+          <Link to={`/bet/${bet.order.id}`} className="font-semibold underline">
+            {bet.market.question}
+          </Link>
+        </p>
+      )}
     </Card>
   );
 }
-
 export function Escrows() {
   const { escrow } = useWallet();
   const { pubkey, keyFor } = useNostr();
@@ -42,6 +44,13 @@ export function Escrows() {
     contract: Contract;
     note: string;
   } | null>(null);
+  const bets = useSelector((state: RootState) =>
+    selectBets(state, pubkey ?? ""),
+  );
+  const betFor = (escrowId: string) =>
+    bets.find(
+      (bet) => bet.match.escrowA === escrowId || bet.take.escrowB === escrowId,
+    );
 
   // Every bet uses its own key, so each key this wallet has used is one listEscrows call.
   const labelList = useMemo(
@@ -103,13 +112,22 @@ export function Escrows() {
           </Button>
         </div>
       </Card>
-      {found && <ContractCard contract={found.contract} note={found.note} />}
+      {found && (
+        <ContractCard
+          contract={found.contract}
+          bet={betFor(found.contract.id)}
+        />
+      )}
       <h2 className="mt-2 text-lg font-extrabold">Your escrows</h2>
       {mine.length === 0 && (
         <p className="text-sm text-slate-500">No escrows for your keys yet.</p>
       )}
       {mine.map((contract) => (
-        <ContractCard key={contract.id} contract={contract} />
+        <ContractCard
+          key={contract.id}
+          contract={contract}
+          bet={betFor(contract.id)}
+        />
       ))}
     </div>
   );
