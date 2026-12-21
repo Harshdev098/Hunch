@@ -1,9 +1,9 @@
 import { useSelector } from "react-redux";
-import { Link } from "react-router";
 import { BetRow } from "../components/BetRow";
 import { useNostr } from "../context/Nostr";
 import { selectBets } from "../redux/slices/MarketSlice";
 import type { RootState } from "../redux/store";
+import { EmptyState } from "@/components/ui";
 
 export function Portfolio() {
   const { pubkey } = useNostr();
@@ -13,12 +13,9 @@ export function Portfolio() {
 
   if (bets.length === 0) {
     return (
-      <p className="py-16 text-center text-slate-500">
-        No bets yet.{" "}
-        <Link to="/" className="underline">
-          Browse markets
-        </Link>
-      </p>
+      <EmptyState title="No bets yet">
+        Pick a market and take an offer, or post your own.
+      </EmptyState>
     );
   }
 

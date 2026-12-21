@@ -1,67 +1,34 @@
 import { useMemo, useState } from "react";
 import { useSelector } from "react-redux";
 import { Link } from "react-router";
-import { Button, Card, inputClass, OddsBar } from "../components/ui";
-import { isClosed, useTrading, takerStake } from "../hooks/useTrading";
-import { matchFor, selectResult, resultOf } from "../redux/slices/MarketSlice";
+import { Search } from "lucide-react";
+import {
+  Badge,
+  Button,
+  Card,
+  EmptyState,
+  inputClass,
+  Modal,
+  OddsBar,
+} from "../components/ui";
+import { takerStake, useTrading } from "../hooks/useTrading";
+import { relativeTime } from "../lib/format";
+import {
+  DEFAULT_RULING_WINDOW_SECS,
+  RULING_WINDOWS,
+  marketPhase,
+} from "../lib/lifecycle";
+import { matchFor, resultOf } from "../redux/slices/MarketSlice";
 import type { RootState } from "../redux/store";
 import { CATEGORIES, type Market } from "../types";
 
-function timeLeft(resolveAt: number): string {
-  const seconds = resolveAt - Date.now() / 1000;
-  if (seconds <= 0) return "resolved or resolving";
-  if (seconds < 3600) return `${Math.ceil(seconds / 60)} min left`;
-  if (seconds < 86400) return `${Math.floor(seconds / 3600)} h left`;
-  return `${Math.floor(seconds / 86400)} d left`;
-}
-
-function MarketCard({ market }: { market: Market }) {
-  const orders = useSelector((state: RootState) => state.market.orders);
-  const matches = useSelector((state: RootState) => state.market.matches);
-  const result = useSelector((state: RootState) => selectResult(state, market));
-
-  const open = Object.values(orders).filter(
-    (o) => o.market === market.id && !matchFor(matches, o),
-  );
-  const bestYes = Math.max(
-    0,
-    ...open.filter((o) => o.side === "YES").map((o) => o.price),
-  );
-  const bestNo = Math.max(
-    0,
-    ...open.filter((o) => o.side === "NO").map((o) => o.price),
-  );
-  const yesPrice = bestYes || (bestNo ? 100 - bestNo : 50);
-
-  return (
-    <Link
-      to={`/market/${market.id}`}
-      className="block transition hover:-translate-y-0.5"
-    >
-      <Card className="hover:shadow-md">
-        <div className="mb-3 flex items-start justify-between gap-3">
-          <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-400">
-            {market.category ?? "Other"}
-          </span>
-          <h2 className="text-lg font-extrabold leading-snug">
-            {market.question}
-          </h2>
-          <span className="shrink-0 rounded-full bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-600">
-            {result
-              ? `Resolved ${result}`
-              : isClosed(market)
-                ? "Closed"
-                : timeLeft(market.resolveAt)}
-          </span>
-        </div>
-        <OddsBar yesPrice={yesPrice} />
-        <p className="mt-2 text-xs text-slate-500">{open.length} open orders</p>
-      </Card>
-    </Link>
-  );
-}
-
-type StatusFilter = "all" | "open" | "closed";
+type StatusFilter = "all" | "trading" | "ended";
+const DURATIONS = [
+  { label: "5 min", minutes: 5 },
+  { label: "1 hour", minutes: 60 },
+  { label: "1 day", minutes: 24 * 60 },
+  { label: "1 week", minutes: 7 * 24 * 60 },
+];
 
 function Chip({
   active,
@@ -75,99 +42,82 @@ function Chip({
   return (
     <button
       onClick={onClick}
-      className={`shrink-0 rounded-full px-3 py-1 text-sm font-semibold transition ${
-        active
-          ? "bg-ink text-white"
-          : "bg-white text-slate-600 ring-1 ring-slate-200 hover:bg-slate-50"
-      }`}
+      className={`shrink-0 rounded-full px-3 py-1 text-sm font-semibold transition ${active ? "bg-ink text-white" : "bg-white text-slate-600 ring-1 ring-slate-200 hover:bg-slate-50"}`}
     >
       {children}
     </button>
   );
 }
 
-export function Markets() {
-  const { markets, orders, matches, attests } = useSelector(
+function MarketCard({ market }: { market: Market }) {
+  const { orders, matches, attests } = useSelector(
     (state: RootState) => state.market,
   );
-  const { createMarket, busy } = useTrading();
-  const [creating, setCreating] = useState(false);
-  const [question, setQuestion] = useState("");
-  const [hours, setHours] = useState(24);
-  const [category, setCategory] = useState("Crypto");
-  const [query, setQuery] = useState("");
-  const [status, setStatus] = useState<StatusFilter>("all");
-  const [categoryFilter, setCategoryFilter] = useState("All");
-
-  const stats = useMemo(() => {
-    const all = Object.values(orders);
-    const matched = all.filter((order) => matchFor(matches, order));
-    return {
-      open: all.length - matched.length,
-      locked: matched.reduce(
-        (sum, order) =>
-          sum + order.stake + takerStake(order.stake, order.price),
-        0,
-      ),
-    };
-  }, [orders, matches]);
-
-  const visible = useMemo(
-    () =>
-      Object.values(markets)
-        .filter(
-          (m) =>
-            categoryFilter === "All" ||
-            (m.category ?? "Other") === categoryFilter,
-        )
-        .filter((m) => m.question.toLowerCase().includes(query.toLowerCase()))
-        .filter((m) => {
-          const done = isClosed(m) || resultOf(attests, m) !== undefined;
-          return status === "all" || (status === "closed" ? done : !done);
-        })
-        .sort((a, b) => b.resolveAt - a.resolveAt),
-    [markets, attests, categoryFilter, query, status],
+  const result = resultOf(attests, market);
+  const phase = marketPhase(market, result);
+  const open = Object.values(orders).filter(
+    (o) => o.market === market.id && !matchFor(matches, o),
   );
+  const best = (side: "YES" | "NO") =>
+    Math.max(0, ...open.filter((o) => o.side === side).map((o) => o.price));
+  const yesPrice = best("YES") || (best("NO") ? 100 - best("NO") : 50);
+
+  return (
+    <Link to={`/market/${market.id}`} className="group block">
+      <Card className="h-full transition group-hover:-translate-y-0.5 group-hover:shadow-md">
+        <div className="mb-2 flex items-center justify-between gap-2">
+          <Badge tone="indigo">{market.category ?? "Other"}</Badge>
+          <Badge
+            tone={
+              phase === "trading"
+                ? "green"
+                : phase === "resolved"
+                  ? "slate"
+                  : "amber"
+            }
+          >
+            {phase === "trading"
+              ? `Ends ${relativeTime(market.resolveAt)}`
+              : phase === "resolved"
+                ? `Resolved ${result}`
+                : "Waiting for oracle"}
+          </Badge>
+        </div>
+        <h2 className="mb-4 text-lg font-extrabold leading-snug">
+          {market.question}
+        </h2>
+        <div className="mb-3 grid grid-cols-2 gap-2 text-center text-sm font-bold">
+          <span className="rounded-lg bg-yes-soft py-2 text-yes">
+            Yes {yesPrice}¢
+          </span>
+          <span className="rounded-lg bg-no-soft py-2 text-no">
+            No {100 - yesPrice}¢
+          </span>
+        </div>
+        <OddsBar yesPrice={yesPrice} />
+        <p className="mt-2 text-xs text-slate-500">{open.length} open offers</p>
+      </Card>
+    </Link>
+  );
+}
+
+function CreateMarketDialog({ onClose }: { onClose: () => void }) {
+  const { createMarket, busy } = useTrading();
+  const [question, setQuestion] = useState("");
+  const [category, setCategory] = useState("Crypto");
+  const [minutes, setMinutes] = useState(60);
+  const [rulingSecs, setRulingSecs] = useState(DEFAULT_RULING_WINDOW_SECS);
 
   const submit = async () => {
-    await createMarket(question.trim(), Math.round(hours), category);
-    setQuestion("");
-    setCreating(false);
+    if (await createMarket(question.trim(), minutes, category, rulingSecs))
+      onClose();
   };
 
   return (
-    <div className="grid gap-5">
-      <section className="rounded-3xl bg-gradient-to-br from-ink to-slate-700 p-6 text-white">
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div>
-            <h1 className="text-3xl font-extrabold tracking-tight sm:text-4xl">
-              Bet on what happens next.
-            </h1>
-            <p className="mt-1 max-w-md text-slate-300">
-              Peer-to-peer markets paid in ecash. Every bet waits in escrow
-              until the oracle rules.
-            </p>
-          </div>
-          <Button variant="brand" onClick={() => setCreating((v) => !v)}>
-            {creating ? "Cancel" : "Create market"}
-          </Button>
-        </div>
-        <dl className="mt-5 grid grid-cols-3 gap-3 text-center">
-          {[
-            ["Markets", Object.keys(markets).length],
-            ["Open orders", stats.open],
-            ["Locked in bets", `${stats.locked.toLocaleString()} sats`],
-          ].map(([label, value]) => (
-            <div key={label} className="rounded-xl bg-white/10 px-2 py-3">
-              <dt className="text-xs text-slate-300">{label}</dt>
-              <dd className="text-lg font-extrabold sm:text-xl">{value}</dd>
-            </div>
-          ))}
-        </dl>
-      </section>
-
-      {creating && (
-        <Card className="grid gap-3">
+    <Modal title="Create a market" onClose={onClose}>
+      <div className="grid gap-4">
+        <div>
+          <label className="mb-1 block text-sm font-semibold">Question</label>
           <input
             className={inputClass}
             maxLength={140}
@@ -175,65 +125,143 @@ export function Markets() {
             value={question}
             onChange={(e) => setQuestion(e.target.value)}
           />
-          <div className="flex flex-wrap items-center gap-3">
-            <select
-              className={`${inputClass} w-auto`}
-              value={category}
-              onChange={(e) => setCategory(e.target.value)}
-            >
-              {CATEGORIES.map((name) => (
-                <option key={name}>{name}</option>
-              ))}
-            </select>
-            <label className="flex items-center gap-2 text-sm text-slate-600">
-              resolves in
-              <input
-                type="number"
-                min={1}
-                className={`${inputClass} w-20`}
-                value={hours}
-                onChange={(e) => setHours(Number(e.target.value))}
-              />
-              hours
-            </label>
-            <Button
-              className="ml-auto"
-              disabled={busy || question.trim().length < 8 || hours <= 0}
-              onClick={submit}
-            >
-              Publish market
-            </Button>
+        </div>
+        <div>
+          <label className="mb-1 block text-sm font-semibold">Category</label>
+          <select
+            className={inputClass}
+            value={category}
+            onChange={(e) => setCategory(e.target.value)}
+          >
+            {CATEGORIES.map((name) => (
+              <option key={name}>{name}</option>
+            ))}
+          </select>
+        </div>
+        <div>
+          <label className="mb-1 block text-sm font-semibold">
+            Market ends in
+          </label>
+          <div className="flex flex-wrap gap-2">
+            {DURATIONS.map((d) => (
+              <Chip
+                key={d.label}
+                active={minutes === d.minutes}
+                onClick={() => setMinutes(d.minutes)}
+              >
+                {d.label}
+              </Chip>
+            ))}
           </div>
-          <p className="text-xs text-slate-500">
-            You become the oracle. You decide the result, so only create markets
-            people will trust you on.
+        </div>
+        <div>
+          <label className="mb-1 block text-sm font-semibold">
+            Time you have to rule after a dispute
+          </label>
+          <div className="flex flex-wrap gap-2">
+            {RULING_WINDOWS.map((w) => (
+              <Chip
+                key={w.label}
+                active={rulingSecs === w.secs}
+                onClick={() => setRulingSecs(w.secs)}
+              >
+                {w.label}
+              </Chip>
+            ))}
+          </div>
+        </div>
+        <p className="rounded-lg bg-slate-50 p-3 text-xs text-slate-500">
+          You become the oracle. After the market ends you publish the result
+          and rule on bets. If you miss the window, players get their own stakes
+          back. Players trust you to be honest, so only create markets you can
+          judge fairly.
+        </p>
+        <Button disabled={busy || question.trim().length < 8} onClick={submit}>
+          Publish market
+        </Button>
+      </div>
+    </Modal>
+  );
+}
+
+export function Markets() {
+  const { markets, orders, matches, attests } = useSelector(
+    (state: RootState) => state.market,
+  );
+  const [creating, setCreating] = useState(false);
+  const [query, setQuery] = useState("");
+  const [status, setStatus] = useState<StatusFilter>("all");
+  const [category, setCategory] = useState("All");
+
+  const locked = useMemo(
+    () =>
+      Object.values(orders)
+        .filter((o) => matchFor(matches, o))
+        .reduce((sum, o) => sum + o.stake + takerStake(o.stake, o.price), 0),
+    [orders, matches],
+  );
+
+  const visible = useMemo(
+    () =>
+      Object.values(markets)
+        .filter(
+          (m) => category === "All" || (m.category ?? "Other") === category,
+        )
+        .filter((m) => m.question.toLowerCase().includes(query.toLowerCase()))
+        .filter((m) => {
+          const trading = marketPhase(m, resultOf(attests, m)) === "trading";
+          return (
+            status === "all" || (status === "trading" ? trading : !trading)
+          );
+        })
+        .sort((a, b) => b.resolveAt - a.resolveAt),
+    [markets, attests, category, query, status],
+  );
+
+  return (
+    <div className="grid gap-6">
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <h1 className="text-3xl font-extrabold tracking-tight">Markets</h1>
+          <p className="text-slate-500">
+            {Object.keys(markets).length} markets · {locked.toLocaleString()}{" "}
+            sats locked in bets
           </p>
-        </Card>
-      )}
+        </div>
+        <Button variant="brand" onClick={() => setCreating(true)}>
+          Create market
+        </Button>
+      </div>
 
       <div className="grid gap-3">
-        <input
-          className={inputClass}
-          placeholder="Search markets…"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-        />
+        <div className="relative">
+          <Search
+            size={16}
+            className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
+          />
+          <input
+            className={`${inputClass} pl-9`}
+            placeholder="Search markets"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+        </div>
         <div className="flex gap-2 overflow-x-auto pb-1">
-          {(["all", "open", "closed"] as StatusFilter[]).map((value) => (
+          {(["all", "trading", "ended"] as StatusFilter[]).map((value) => (
             <Chip
               key={value}
               active={status === value}
               onClick={() => setStatus(value)}
             >
-              {value[0].toUpperCase() + value.slice(1)}
+              {value === "all" ? "All" : value === "trading" ? "Open" : "Ended"}
             </Chip>
           ))}
           <span className="mx-1 w-px shrink-0 bg-slate-300" />
           {["All", ...CATEGORIES].map((name) => (
             <Chip
               key={name}
-              active={categoryFilter === name}
-              onClick={() => setCategoryFilter(name)}
+              active={category === name}
+              onClick={() => setCategory(name)}
             >
               {name}
             </Chip>
@@ -242,16 +270,17 @@ export function Markets() {
       </div>
 
       {visible.length === 0 ? (
-        <p className="py-12 text-center text-slate-500">
-          No markets match. Try another filter, or create one.
-        </p>
+        <EmptyState title="No markets match">
+          Try another filter, or create the first market.
+        </EmptyState>
       ) : (
         <div className="grid gap-4 md:grid-cols-2">
-          {visible.map((market: any) => (
+          {visible.map((market) => (
             <MarketCard key={market.id} market={market} />
           ))}
         </div>
       )}
+      {creating && <CreateMarketDialog onClose={() => setCreating(false)} />}
     </div>
   );
 }

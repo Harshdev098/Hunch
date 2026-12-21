@@ -1,22 +1,21 @@
 import { Route, Routes } from "react-router";
+import { AppShell } from "./components/AppShell";
 import { ErrorBoundary } from "./components/ErrorBoundary";
-import { Header } from "./components/Header";
-import { NostrProvider } from "./context/Nostr";
+import { NostrProvider, useNostr } from "./context/Nostr";
 import { ToastProvider } from "./context/Toast";
-import { useWallet, WalletProvider } from "./context/WalletManager";
-import { useNostr } from "./context/Nostr";
-import { Onboarding } from "./pages/Onboarding";
-import { MarketDetail } from "./pages/MarketDetail";
-import { Markets } from "./pages/Markets";
-import { Portfolio } from "./pages/Portfolio";
-import { Escrows } from "./pages/Escrows";
+import { WalletProvider, useWallet } from "./context/WalletManager";
 import { useOracleAutopilot } from "./hooks/useOracleAutopilot";
 import { BetDetail } from "./pages/BetDetail";
+import { Escrows } from "./pages/Escrows";
+import { MarketDetail } from "./pages/MarketDetail";
+import { Markets } from "./pages/Markets";
+import { Onboarding } from "./pages/Onboarding";
+import { Portfolio } from "./pages/Portfolio";
 
 function Shell() {
-  useOracleAutopilot();
   const { wallet } = useWallet();
   const { status } = useNostr();
+  useOracleAutopilot();
 
   if (status === "loading")
     return (
@@ -27,18 +26,15 @@ function Shell() {
   if (!wallet || status !== "ready") return <Onboarding />;
 
   return (
-    <>
-      <Header />
-      <main className="mx-auto max-w-4xl px-4 py-6">
-        <Routes>
-          <Route path="/" element={<Markets />} />
-          <Route path="/market/:id" element={<MarketDetail />} />
-          <Route path="/bets" element={<Portfolio />} />
-          <Route path="/escrows" element={<Escrows />} />
-          <Route path="/bet/:orderId" element={<BetDetail />} />
-        </Routes>
-      </main>
-    </>
+    <Routes>
+      <Route element={<AppShell />}>
+        <Route index element={<Markets />} />
+        <Route path="market/:id" element={<MarketDetail />} />
+        <Route path="bets" element={<Portfolio />} />
+        <Route path="bet/:orderId" element={<BetDetail />} />
+        <Route path="escrows" element={<Escrows />} />
+      </Route>
+    </Routes>
   );
 }
 

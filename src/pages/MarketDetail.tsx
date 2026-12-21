@@ -1,53 +1,77 @@
+import { useState } from "react";
 import { useSelector } from "react-redux";
 import { Link, useParams } from "react-router";
+import { npubEncode } from "nostr-tools/nip19";
 import { BetRow } from "../components/BetRow";
 import { OraclePanel } from "../components/OraclePanel";
+import { ReviewDialog } from "../components/ReviewDialog";
 import { TradePanel } from "../components/TradePanel";
-import { Button, Card, OddsBar, SideBadge } from "../components/ui";
+import {
+  Badge,
+  Button,
+  Card,
+  EmptyState,
+  OddsBar,
+  SideBadge,
+  Skeleton,
+} from "../components/ui";
 import { useNostr } from "../context/Nostr";
 import { useWallet } from "../context/WalletManager";
+import { otherSide, takerStake, useTrading } from "../hooks/useTrading";
+import { formatDateTime, formatDuration, relativeTime } from "../lib/format";
+import { marketPhase, rulingWindow } from "../lib/lifecycle";
 import {
-  isClosed,
-  otherSide,
-  takerStake,
-  useTrading,
-} from "../hooks/useTrading";
-import { matchFor, resultOf, settlementFor } from "../redux/slices/MarketSlice";
+  matchFor,
+  resultOf,
+  selectBets,
+  settlementFor,
+} from "../redux/slices/MarketSlice";
 import type { RootState } from "../redux/store";
-import type { Order, Side } from "../types";
+import type { Order, Side, Take } from "../types";
+
+interface Review {
+  order: Order;
+  take?: Take; // set when the maker is accepting a take
+}
 
 export function MarketDetail() {
   const { id } = useParams();
   const { pubkey } = useNostr();
   const { escrow } = useWallet();
-  const { takeOrder, acceptTake, declineTake, applySettlement, busy } =
-    useTrading();
+  const { takeOrder, acceptTake, declineTake, busy } = useTrading();
   const state = useSelector((s: RootState) => s.market);
+  const bets = useSelector((s: RootState) => selectBets(s, pubkey ?? ""));
+  const [review, setReview] = useState<Review | null>(null);
   const market = id ? state.markets[id] : undefined;
-  const result = market ? resultOf(state.attests, market) : undefined;
-  const matched = (order: Order) => matchFor(state.matches, order);
 
-  if (!market) {
+  if (!market)
     return (
-      <p className="py-16 text-center text-slate-500">
-        Looking for this market on the relays…{" "}
-        <Link to="/" className="underline">
-          Back to markets
-        </Link>
-      </p>
+      <div className="grid gap-4">
+        <Skeleton className="h-32" />
+        <Skeleton className="h-64" />
+      </div>
     );
-  }
 
+  const result = resultOf(state.attests, market);
+  const phase = marketPhase(market, result);
   const orders = Object.values(state.orders).filter(
     (o) => o.market === market.id,
   );
-  const open = orders.filter((o) => !matched(o));
-  const byPrice = (side: Side) =>
+  const open = orders.filter((o) => !matchFor(state.matches, o));
+  const book = (side: Side) =>
     open.filter((o) => o.side === side).sort((a, b) => b.price - a.price);
-  const bestYes = byPrice("YES")[0]?.price ?? 0;
-  const bestNo = byPrice("NO")[0]?.price ?? 0;
+  const bestYes = book("YES")[0]?.price ?? 0;
+  const bestNo = book("NO")[0]?.price ?? 0;
   const yesPrice = bestYes || (bestNo ? 100 - bestNo : 50);
-  const closed = isClosed(market);
+  const myBets = bets.filter((bet) => bet.market.id === market.id);
+
+  const confirm = async () => {
+    if (!review) return;
+    const ok = review.take
+      ? await acceptTake(market, review.order, review.take)
+      : await takeOrder(market, review.order);
+    if (ok) setReview(null);
+  };
 
   const renderOrder = (order: Order) => {
     const mine = order.maker === pubkey;
@@ -59,54 +83,47 @@ export function MarketDetail() {
       (t) => !settlementFor(state.settlements, order, t),
     );
     const myTake = orderTakes.find((t) => t.taker === pubkey);
-    const declineSettlement = myTake
-      ? settlementFor(state.settlements, order, myTake)
-      : undefined;
-    const declined = declineSettlement?.author === order.maker;
+    const declined = myTake
+      ? settlementFor(state.settlements, order, myTake)?.author === order.maker
+      : false;
 
     return (
       <li
         key={order.id}
-        className="flex flex-wrap items-center gap-2 border-t border-slate-100 py-2 text-sm"
+        className="flex flex-wrap items-center gap-2 border-t border-slate-100 py-2.5 text-sm first:border-t-0"
       >
         <SideBadge side={order.side}>{order.price}¢</SideBadge>
         <span className="flex-1 text-slate-600">
           {order.stake} vs {counter} sats
         </span>
-        {!mine && !result && !myTake && (
+        {!mine && !myTake && phase === "trading" && (
           <Button
+            size="sm"
             variant="ghost"
-            disabled={busy || closed || !escrow}
-            onClick={() => takeOrder(market, order)}
+            disabled={!escrow}
+            onClick={() => setReview({ order })}
           >
             Take {otherSide(order.side)} · {counter}
           </Button>
         )}
         {myTake && !declined && (
-          <span className="text-xs text-slate-400">
-            your take · waiting for the maker
-          </span>
+          <Badge tone="amber">your take · waiting for the maker</Badge>
         )}
-        // {myTake && declined && declineSettlement && (
-        //   <Button
-        //     variant="brand"
-        //     disabled={busy}
-        //     onClick={() => applySettlement(order, declineSettlement, false)}
-        //   >
-        //     Declined: recover {counter} sats
-        //   </Button>
-        // )}
+        {myTake && declined && (
+          <Badge tone="red">declined · recover it from My bets</Badge>
+        )}
         {mine &&
           pending.map((take) => (
             <span key={take.id} className="flex gap-2">
               <Button
+                size="sm"
                 variant="brand"
-                disabled={busy}
-                onClick={() => acceptTake(market, order, take)}
+                onClick={() => setReview({ order, take })}
               >
                 Accept take
               </Button>
               <Button
+                size="sm"
                 variant="ghost"
                 disabled={busy}
                 onClick={() => declineTake(order, take)}
@@ -115,72 +132,126 @@ export function MarketDetail() {
               </Button>
             </span>
           ))}
-        {mine && pending.length === 0 && (
-          <span className="text-xs text-slate-400">
-            your order · no taker yet
-          </span>
-        )}
+        {mine && pending.length === 0 && <Badge>your offer</Badge>}
       </li>
     );
   };
 
+  const reviewing = review && {
+    stake: review.take
+      ? review.order.stake
+      : takerStake(review.order.stake, review.order.price),
+    counterStake: review.take
+      ? takerStake(review.order.stake, review.order.price)
+      : review.order.stake,
+    mySide: review.take ? review.order.side : otherSide(review.order.side),
+  };
+
   return (
-    <div className="grid gap-4">
+    <div className="grid gap-6">
       <Card>
-        <Link
-          to="/"
-          className="text-xs font-semibold text-slate-500 hover:underline"
-        >
-          ← All markets
-        </Link>
-        <h1 className="mt-1 text-3xl font-extrabold tracking-tight">
+        <div className="flex flex-wrap items-center gap-2">
+          <Badge tone="indigo">{market.category ?? "Other"}</Badge>
+          <Badge
+            tone={
+              phase === "trading"
+                ? "green"
+                : phase === "resolved"
+                  ? "slate"
+                  : "amber"
+            }
+          >
+            {phase === "trading"
+              ? "Trading open"
+              : phase === "awaiting_result"
+                ? "Waiting for the oracle"
+                : `Resolved ${result}`}
+          </Badge>
+        </div>
+        <h1 className="mt-2 text-2xl font-extrabold tracking-tight sm:text-3xl">
           {market.question}
         </h1>
-        <p className="mb-4 mt-1 text-sm text-slate-500">
-          Resolves {new Date(market.resolveAt * 1000).toLocaleString()}
-          {result ? ` · resolved ${result}` : closed ? " · trading closed" : ""}
-        </p>
-        <OddsBar yesPrice={yesPrice} />
+        <div className="mt-4 grid gap-2 sm:grid-cols-3">
+          {[
+            [
+              "Event ends",
+              `${formatDateTime(market.resolveAt)} (${relativeTime(market.resolveAt)})`,
+            ],
+            [
+              "Oracle",
+              market.oracle === pubkey
+                ? "You"
+                : `${npubEncode(market.oracle).slice(0, 14)}…`,
+            ],
+            ["Oracle ruling window", formatDuration(rulingWindow(market))],
+          ].map(([label, value]) => (
+            <div key={label} className="rounded-xl bg-slate-50 p-3">
+              <p className="text-xs text-slate-500">{label}</p>
+              <p className="text-sm font-semibold">{value}</p>
+            </div>
+          ))}
+        </div>
+        <div className="mt-4">
+          <div className="mb-1 flex justify-between text-sm font-bold">
+            <span className="text-yes">YES {yesPrice}%</span>
+            <span className="text-no">NO {100 - yesPrice}%</span>
+          </div>
+          <OddsBar yesPrice={yesPrice} />
+        </div>
       </Card>
 
-      <div className="grid gap-4 md:grid-cols-[1fr_320px]">
-        <div className="grid content-start gap-4">
+      {phase === "awaiting_result" && (
+        <Card className="bg-amber-50 text-sm ring-amber-200">
+          Trading has closed. The oracle will publish the result, and only then
+          can bets be settled.
+        </Card>
+      )}
+
+      <div className="grid gap-6 lg:grid-cols-[1fr_340px]">
+        <div className="grid content-start gap-6 lg:col-start-1 lg:row-start-1">
           <Card>
-            <h2 className="mb-1 text-lg font-extrabold">Order book</h2>
-            {open.length === 0 && (
-              <p className="text-sm text-slate-500">
-                No open orders. Post the first one.
-              </p>
+            <h2 className="mb-2 text-lg font-extrabold">Open offers</h2>
+            {open.length === 0 ? (
+              <EmptyState title="No open offers">
+                Be the first to offer a bet on this market.
+              </EmptyState>
+            ) : (
+              <ul>{[...book("YES"), ...book("NO")].map(renderOrder)}</ul>
             )}
-            <ul>{[...byPrice("YES"), ...byPrice("NO")].map(renderOrder)}</ul>
           </Card>
-          {orders.map((order) => {
-            const match = matched(order);
-            const take = match ? state.takes[match.take] : undefined;
-            if (
-              !match ||
-              !take ||
-              (order.maker !== pubkey && take.taker !== pubkey)
-            )
-              return null;
-            return (
-              <BetRow
-                key={order.id}
-                market={market}
-                order={order}
-                match={match}
-                take={take}
-                result={result}
-                asMaker={order.maker === pubkey}
-              />
-            );
-          })}
+          {myBets.length > 0 && (
+            <div className="grid gap-3">
+              <h2 className="text-lg font-extrabold">Your bets here</h2>
+              {myBets.map((bet) => (
+                <BetRow key={bet.order.id} {...bet} />
+              ))}
+            </div>
+          )}
           {market.oracle === pubkey && (
             <OraclePanel market={market} result={result} />
           )}
+          <p className="text-xs text-slate-400">
+            <Link to="/" className="underline">
+              All markets
+            </Link>
+          </p>
         </div>
-        {!result && <TradePanel market={market} />}
+        {phase === "trading" && (
+          <aside className="lg:col-start-2 lg:row-start-1 lg:sticky lg:top-20 lg:self-start">
+            <TradePanel market={market} />
+          </aside>
+        )}
       </div>
+
+      {review && reviewing && (
+        <ReviewDialog
+          market={market}
+          busy={busy}
+          onConfirm={confirm}
+          onClose={() => setReview(null)}
+          {...reviewing}
+        />
+      )}
     </div>
   );
 }
