@@ -4,18 +4,20 @@ import { takerStake, useTrading } from "../hooks/useTrading";
 import { tradingClosed } from "../lib/lifecycle";
 import type { Market, Side } from "../types";
 import { Button, Card, inputClass } from "./ui";
+import { useNow } from "@/hooks/useNow";
 
 const QUICK_STAKES = [500, 1000, 5000];
 
 export function TradePanel({ market }: { market: Market }) {
   const { escrow, balanceSats } = useWallet();
   const { placeOrder, busy } = useTrading();
+  const now = useNow();
   const [side, setSide] = useState<Side>("YES");
   const [price, setPrice] = useState(50);
   const [stake, setStake] = useState(1000);
 
   const counter = takerStake(stake || 0, price);
-  const closed = tradingClosed(market);
+  const closed = tradingClosed(market, now);
 
   return (
     <Card className="grid gap-4">

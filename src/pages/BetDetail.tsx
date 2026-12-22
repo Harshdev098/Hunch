@@ -10,6 +10,7 @@ import { otherSide, takerStake } from "../hooks/useTrading";
 import { PHASES, betPhase } from "../lib/lifecycle";
 import { selectBets } from "../redux/slices/MarketSlice";
 import type { RootState } from "../redux/store";
+import { useNow } from "@/hooks/useNow";
 
 export function BetDetail() {
   const { orderId } = useParams();
@@ -49,7 +50,8 @@ function BetView({
 }) {
   const { market, order, result, asMaker } = bet;
   const { contracts, pools, claimable, refresh } = useBetEscrows(bet);
-  const phase = betPhase({ market, result, contracts, claimable });
+  const now = useNow();
+  const phase = betPhase({ market, result, contracts, claimable }, now);
   const mySide = asMaker ? order.side : otherSide(order.side);
   const myStake = asMaker ? order.stake : takerStake(order.stake, order.price);
   const pot = order.stake + takerStake(order.stake, order.price);

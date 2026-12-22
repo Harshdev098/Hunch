@@ -6,6 +6,7 @@ import type { Bet } from "../redux/slices/MarketSlice";
 import type { Market, Match, Order, Side, Take } from "../types";
 import { BetActions } from "./BetActions";
 import { Card, SideBadge } from "./ui";
+import { useNow } from "../hooks/useNow";
 
 interface BetRowProps {
   market: Market;
@@ -26,7 +27,8 @@ export function BetRow({
 }: BetRowProps) {
   const bet: Bet = { market, order, match, take, result, asMaker };
   const { contracts, claimable, refresh } = useBetEscrows(bet);
-  const phase = betPhase({ market, result, contracts, claimable });
+  const now = useNow();
+  const phase = betPhase({ market, result, contracts, claimable }, now);
   const mySide = asMaker ? order.side : otherSide(order.side);
   const myStake = asMaker ? order.stake : takerStake(order.stake, order.price);
   const pot = order.stake + takerStake(order.stake, order.price);

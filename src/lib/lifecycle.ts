@@ -24,8 +24,16 @@ export const isFinal = (contract: Contract | null) =>
 
 export type MarketPhase = "trading" | "awaiting_result" | "resolved";
 
-export const marketPhase = (market: Market, result?: Side): MarketPhase =>
-  result ? "resolved" : tradingClosed(market) ? "awaiting_result" : "trading";
+export const marketPhase = (
+  market: Market,
+  result?: Side,
+  now = nowSecs(),
+): MarketPhase =>
+  result
+    ? "resolved"
+    : tradingClosed(market, now)
+      ? "awaiting_result"
+      : "trading";
 
 export type BetPhase =
   | "loading"
@@ -85,11 +93,11 @@ export const PHASES: Record<BetPhase, { title: string; hint: string }> = {
   },
   ready: {
     title: "Ready to settle",
-    hint: "The result is in. The winner settles and collects. The loser can concede to skip the wait.",
+    hint: "The result is in. The winner presses Settle, which asks the oracle to rule. Then claim your payout. The loser can concede to skip all of this.",
   },
   disputed: {
-    title: "Oracle is ruling",
-    hint: "The oracle has been brought in and must rule before its deadline. This happens automatically while the oracle is online.",
+    title: "Waiting for the oracle’s ruling",
+    hint: "The oracle signs its ruling automatically while it has Hunch open. This page updates when it lands.",
   },
   oracle_silent: {
     title: "Oracle missed its deadline",

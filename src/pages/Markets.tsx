@@ -21,6 +21,7 @@ import {
 import { matchFor, resultOf } from "../redux/slices/MarketSlice";
 import type { RootState } from "../redux/store";
 import { CATEGORIES, type Market } from "../types";
+import { useNow } from "@/hooks/useNow";
 
 type StatusFilter = "all" | "trading" | "ended";
 const DURATIONS = [
@@ -53,8 +54,9 @@ function MarketCard({ market }: { market: Market }) {
   const { orders, matches, attests } = useSelector(
     (state: RootState) => state.market,
   );
+  const now = useNow(15_000);
   const result = resultOf(attests, market);
-  const phase = marketPhase(market, result);
+  const phase = marketPhase(market, result, now);
   const open = Object.values(orders).filter(
     (o) => o.market === market.id && !matchFor(matches, o),
   );
@@ -77,7 +79,7 @@ function MarketCard({ market }: { market: Market }) {
             }
           >
             {phase === "trading"
-              ? `Ends ${relativeTime(market.resolveAt)}`
+              ? `Ends ${relativeTime(market.resolveAt, now)}`
               : phase === "resolved"
                 ? `Resolved ${result}`
                 : "Waiting for oracle"}
@@ -188,6 +190,7 @@ export function Markets() {
   const { markets, orders, matches, attests } = useSelector(
     (state: RootState) => state.market,
   );
+  const now = useNow(15_000);
   const [creating, setCreating] = useState(false);
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState<StatusFilter>("all");
@@ -209,13 +212,14 @@ export function Markets() {
         )
         .filter((m) => m.question.toLowerCase().includes(query.toLowerCase()))
         .filter((m) => {
-          const trading = marketPhase(m, resultOf(attests, m)) === "trading";
+          const trading =
+            marketPhase(m, resultOf(attests, m), now) === "trading";
           return (
             status === "all" || (status === "trading" ? trading : !trading)
           );
         })
         .sort((a, b) => b.resolveAt - a.resolveAt),
-    [markets, attests, category, query, status],
+    [markets, attests, category, query, status, now],
   );
 
   return (

@@ -28,6 +28,7 @@ import {
 } from "../redux/slices/MarketSlice";
 import type { RootState } from "../redux/store";
 import type { Order, Side, Take } from "../types";
+import { useNow } from "../hooks/useNow";
 
 interface Review {
   order: Order;
@@ -42,6 +43,7 @@ export function MarketDetail() {
   const state = useSelector((s: RootState) => s.market);
   const bets = useSelector((s: RootState) => selectBets(s, pubkey ?? ""));
   const [review, setReview] = useState<Review | null>(null);
+  const now = useNow();
   const market = id ? state.markets[id] : undefined;
 
   if (!market)
@@ -53,7 +55,7 @@ export function MarketDetail() {
     );
 
   const result = resultOf(state.attests, market);
-  const phase = marketPhase(market, result);
+  const phase = marketPhase(market, result, now);
   const orders = Object.values(state.orders).filter(
     (o) => o.market === market.id,
   );
@@ -175,7 +177,7 @@ export function MarketDetail() {
           {[
             [
               "Event ends",
-              `${formatDateTime(market.resolveAt)} (${relativeTime(market.resolveAt)})`,
+              `${formatDateTime(market.resolveAt)} (${relativeTime(market.resolveAt, now)})`,
             ],
             [
               "Oracle",
@@ -202,8 +204,9 @@ export function MarketDetail() {
 
       {phase === "awaiting_result" && (
         <Card className="bg-amber-50 text-sm ring-amber-200">
-          Trading has closed. The oracle will publish the result, and only then
-          can bets be settled.
+          {now < market.resolveAt
+            ? "Trading has closed. The event ends in a moment, then the oracle publishes the result."
+            : "The event has ended. Bets can be settled as soon as the oracle publishes the result."}
         </Card>
       )}
 
