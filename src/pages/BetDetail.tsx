@@ -8,9 +8,10 @@ import { useNostr } from "../context/Nostr";
 import { useBetEscrows } from "../hooks/useBetEscrows";
 import { otherSide, takerStake } from "../hooks/useTrading";
 import { PHASES, betPhase } from "../lib/lifecycle";
-import { selectBets } from "../redux/slices/MarketSlice";
+import { selectBets, type Bet } from "../redux/slices/MarketSlice";
 import type { RootState } from "../redux/store";
 import { useNow } from "@/hooks/useNow";
+import { escrowKeys } from "../lib/betKeys";
 
 export function BetDetail() {
   const { orderId } = useParams();
@@ -30,23 +31,15 @@ export function BetDetail() {
       </p>
     );
   }
-  return (
-    <BetView
-      bet={bet}
-      myPub={
-        keyFor(bet.asMaker ? `order:${bet.order.id}` : `take:${bet.order.id}`)
-          .pub
-      }
-    />
-  );
+  return <BetView bet={bet} keys={escrowKeys(keyFor, bet)} />;
 }
 
 function BetView({
   bet,
-  myPub,
+  keys,
 }: {
-  bet: NonNullable<ReturnType<typeof selectBets>[number]>;
-  myPub: string;
+  bet: Bet;
+  keys: ReturnType<typeof escrowKeys>;
 }) {
   const { market, order, result, asMaker } = bet;
   const { contracts, pools, claimable, refresh } = useBetEscrows(bet);
@@ -106,14 +99,14 @@ function BetView({
             contract={contracts[0] ?? null}
             pool={pools[0] ?? null}
             youFund={asMaker}
-            myPub={myPub}
+            myPub={keys.a.pub}
           />
           <EscrowCard
             label="Escrow B"
             contract={contracts[1] ?? null}
             pool={pools[1] ?? null}
             youFund={!asMaker}
-            myPub={myPub}
+            myPub={keys.b.pub}
           />
         </div>
       </div>

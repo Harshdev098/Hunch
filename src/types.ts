@@ -34,14 +34,16 @@ export interface Order {
   side: Side;
   price: number; // cents, probability of the maker's side
   stake: number; // sats the maker locks
-  key: string; // maker's escrow key for this order
+  v?: number; // key scheme, see lib/betKeys.ts
+  key: string; // the maker's key for receiving the taker's escrow (B)
   maker: string;
 }
 
 export interface Take {
   id: string;
   order: string;
-  key: string;
+  v?: number;
+  key: string; // the taker's key for receiving the maker's escrow (A)
   escrowB: string;
   taker: string;
 }

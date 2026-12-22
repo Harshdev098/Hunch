@@ -8,6 +8,7 @@ import type { RootState } from "../redux/store";
 import type { Contract } from "../types";
 import { Link } from "react-router";
 import { selectBets, type Bet } from "../redux/slices/MarketSlice";
+import { keyLabels } from "../lib/betKeys";
 
 function ContractCard({ contract, bet }: { contract: Contract; bet?: Bet }) {
   return (
@@ -53,18 +54,17 @@ export function Escrows() {
     );
 
   // Every bet uses its own key, so each key this wallet has used is one listEscrows call.
-  const labelList = useMemo(
-    () =>
-      [
-        ...Object.values(orders)
-          .filter((o) => o.maker === pubkey)
-          .map((o) => `order:${o.id}`),
-        ...Object.values(takes)
-          .filter((t) => t.taker === pubkey)
-          .map((t) => `take:${t.order}`),
-      ].join(","),
-    [orders, takes, pubkey],
-  );
+  const labelList = useMemo(() => {
+    const labels = [
+      ...Object.values(orders)
+        .filter((o) => o.maker === pubkey)
+        .flatMap((o) => Object.values(keyLabels("order", o.id, o.v))),
+      ...Object.values(takes)
+        .filter((t) => t.taker === pubkey)
+        .flatMap((t) => Object.values(keyLabels("take", t.order, t.v))),
+    ];
+    return [...new Set(labels)].join(",");
+  }, [orders, takes, pubkey]);
 
   useEffect(() => {
     if (!escrow) return;

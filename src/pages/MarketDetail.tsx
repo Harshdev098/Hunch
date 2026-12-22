@@ -29,6 +29,7 @@ import {
 import type { RootState } from "../redux/store";
 import type { Order, Side, Take } from "../types";
 import { useNow } from "../hooks/useNow";
+const { recoverDeclined } = useTrading();
 
 interface Review {
   order: Order;
@@ -85,9 +86,10 @@ export function MarketDetail() {
       (t) => !settlementFor(state.settlements, order, t),
     );
     const myTake = orderTakes.find((t) => t.taker === pubkey);
-    const declined = myTake
-      ? settlementFor(state.settlements, order, myTake)?.author === order.maker
-      : false;
+    const mySettlement = myTake
+      ? settlementFor(state.settlements, order, myTake)
+      : undefined;
+    const declined = mySettlement?.author === order.maker;
 
     return (
       <li
@@ -111,9 +113,16 @@ export function MarketDetail() {
         {myTake && !declined && (
           <Badge tone="amber">your take · waiting for the maker</Badge>
         )}
-        {myTake && declined && (
-          <Badge tone="red">declined · recover it from My bets</Badge>
-        )}
+        {myTake && declined && mySettlement && (
+          <Button
+            size="sm"
+            variant="brand"
+            disabled={busy}
+            onClick={() => recoverDeclined(order, myTake, mySettlement)}
+          >
+            Declined: recover {counter} sats
+          </Button>
+        )}{" "}
         {mine &&
           pending.map((take) => (
             <span key={take.id} className="flex gap-2">
