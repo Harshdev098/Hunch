@@ -4,6 +4,7 @@ import { useTrading } from "../hooks/useTrading";
 import { formatDuration } from "../lib/format";
 import type { Market, Side } from "../types";
 import { Button, Card } from "./ui";
+import { tradingClosed, tradingClosesAt } from "../lib/lifecycle";
 
 export function OraclePanel({
   market,
@@ -15,8 +16,8 @@ export function OraclePanel({
   const now = useNow();
   const { attest, ruleDisputes, busy } = useTrading();
   const queue = useOracleQueue(market);
-  const secondsToEnd = market.resolveAt - now;
-  const ended = secondsToEnd <= 0;
+  const canPublish = tradingClosed(market, now);
+  const secondsToOpen = tradingClosesAt(market) - now;
 
   return (
     <Card className="border-l-4 border-l-ink">
@@ -24,21 +25,21 @@ export function OraclePanel({
       {!result ? (
         <>
           <p className="my-2 text-sm text-slate-600">
-            {ended
-              ? "The market has ended. Publish what actually happened."
-              : `You can publish the result in ${formatDuration(secondsToEnd)}, when the market ends.`}
+            {canPublish
+              ? "Trading has closed. Publish what actually happened."
+              : `You can publish the result when trading closes, in ${formatDuration(secondsToOpen)}.`}
           </p>
           <div className="flex gap-2">
             <Button
               variant="yes"
-              disabled={busy || !ended}
+              disabled={busy || !canPublish}
               onClick={() => attest(market, "YES")}
             >
               YES happened
             </Button>
             <Button
               variant="no"
-              disabled={busy || !ended}
+              disabled={busy || !canPublish}
               onClick={() => attest(market, "NO")}
             >
               NO happened

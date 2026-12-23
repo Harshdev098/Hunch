@@ -29,7 +29,6 @@ import {
 import type { RootState } from "../redux/store";
 import type { Order, Side, Take } from "../types";
 import { useNow } from "../hooks/useNow";
-const { recoverDeclined } = useTrading();
 
 interface Review {
   order: Order;
@@ -40,6 +39,7 @@ export function MarketDetail() {
   const { id } = useParams();
   const { pubkey } = useNostr();
   const { escrow } = useWallet();
+  const { recoverDeclined } = useTrading();
   const { takeOrder, acceptTake, declineTake, busy } = useTrading();
   const state = useSelector((s: RootState) => s.market);
   const bets = useSelector((s: RootState) => selectBets(s, pubkey ?? ""));
@@ -214,7 +214,7 @@ export function MarketDetail() {
       {phase === "awaiting_result" && (
         <Card className="bg-amber-50 text-sm ring-amber-200">
           {now < market.resolveAt
-            ? "Trading has closed. The event ends in a moment, then the oracle publishes the result."
+            ? `Trading has closed. The oracle can publish the result now, and bets can be settled once the event ends ${relativeTime(market.resolveAt, now)}.`
             : "The event has ended. Bets can be settled as soon as the oracle publishes the result."}
         </Card>
       )}

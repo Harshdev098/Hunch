@@ -12,11 +12,16 @@ const TRADING_CLOSES_BEFORE_SECS = 60;
 export const ORACLE_GRACE_SECS = 24 * 60 * 60;
 const FINAL = ["Released", "Refunded", "Split"];
 
+// Trading stops a minute before the event ends. The oracle can publish the result from that moment on.
+// Settling bets still waits for each escrow's own timeout, which is the event end.
+export const tradingClosesAt = (market: Market) =>
+  market.resolveAt - TRADING_CLOSES_BEFORE_SECS;
+export const tradingClosed = (market: Market, now = nowSecs()) =>
+  now >= tradingClosesAt(market);
+
 export const nowSecs = () => Math.floor(Date.now() / 1000);
 export const rulingWindow = (market: Market) =>
   market.rulingWindowSecs ?? DEFAULT_RULING_WINDOW_SECS;
-export const tradingClosed = (market: Market, now = nowSecs()) =>
-  now >= market.resolveAt - TRADING_CLOSES_BEFORE_SECS;
 export const oracleOverdue = (market: Market, now = nowSecs()) =>
   now > market.resolveAt + ORACLE_GRACE_SECS;
 export const isFinal = (contract: Contract | null) =>

@@ -24,9 +24,15 @@ async function ensureMnemonic() {
 
 export async function openExistingWallet(): Promise<Wallet | null> {
   await ensureReady();
-  const [first] = listClients();
-  (window as any).wallet = await openWallet(first.id);
-  return first ? openWallet(first.id) : null;
+  const clients = listClients();
+  if (!clients.length) {
+    return null;
+  }
+
+  const first = clients[0];
+  const wallet = await openWallet(first.id);
+  (window as any).wallet = wallet;
+  return wallet;
 }
 
 export async function joinFederation(inviteCode: string): Promise<Wallet> {
