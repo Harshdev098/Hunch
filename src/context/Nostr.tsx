@@ -9,7 +9,13 @@ import {
 import { useDispatch } from "react-redux";
 import type { Filter } from "nostr-tools";
 import { SimplePool } from "nostr-tools/pool";
-import { connectExtension, type Signer } from "../lib/signer";
+import {
+  lockSecretKey,
+  parsePublicKey,
+  parseSecretKey,
+  unlockSecretKey,
+} from "../lib/identity";
+import { connectExtension, secretKeySigner, type Signer } from "../lib/signer";
 import { ingest } from "../redux/slices/MarketSlice";
 import type { AppDispatch } from "../redux/store";
 import { KIND, type Key } from "../types";
@@ -21,31 +27,57 @@ const RELAYS = [
   "wss://nos.lol",
   "wss://relay.primal.net",
 ];
-const LOGIN_FLAG = "hunch.login"; // remembers that this browser signed in. Not a secret.
+const SESSION_KEY = "hunch.session";
 const FILTER: Filter = { kinds: Object.values(KIND), "#t": ["hunch"] };
 
-type Status = "loading" | "loggedOut" | "ready";
+// What is remembered between visits. A private key is only ever stored encrypted with the user's password.
+type StoredSession =
+  | { method: "extension" }
+  | { method: "npub"; pubkey: string }
+  | { method: "nsec"; ncryptsec: string };
+
+interface Session {
+  pubkey: string;
+  signer: Signer | null; // no signer means read-only
+}
+
+type Status = "loading" | "loggedOut" | "locked" | "ready";
 
 interface NostrContextValue {
   status: Status;
   pubkey: string | null;
+  readOnly: boolean;
   keyFor: (label: string) => Key;
   publish: (kind: number, content: object, tags?: string[][]) => Promise<void>;
-  login: () => Promise<void>;
+  loginWithExtension: () => Promise<void>;
+  loginWithNsec: (nsec: string, password: string) => Promise<void>;
+  loginWithNpub: (npub: string) => void;
+  unlock: (password: string) => Promise<void>;
   logout: () => void;
 }
 
 const NostrContext = createContext<NostrContextValue | null>(null);
 
+function readStored(): StoredSession | null {
+  try {
+    const raw = localStorage.getItem(SESSION_KEY);
+    if (raw) return JSON.parse(raw) as StoredSession;
+  } catch {
+    // a corrupt entry is treated as signed out
+  }
+  return localStorage.getItem("hunch.login") === "1"
+    ? { method: "extension" }
+    : null; // sessions from before this change
+}
+
 export function NostrProvider({ children }: { children: React.ReactNode }) {
   const dispatch = useDispatch<AppDispatch>();
   const { wallet } = useWallet();
   const pool = useMemo(() => new SimplePool(), []);
-  const [signer, setSigner] = useState<Signer | null>(null);
+  const [session, setSession] = useState<Session | null>(null);
+  const [locked, setLocked] = useState<string | null>(null); // an encrypted key waiting for its password
   const [seed, setSeed] = useState<Uint8Array | null>(null);
-  const [restoring, setRestoring] = useState(
-    () => localStorage.getItem(LOGIN_FLAG) === "1",
-  );
+  const [restoring, setRestoring] = useState(true);
 
   // Reading needs no identity, so the feed starts immediately.
   useEffect(() => {
@@ -55,14 +87,23 @@ export function NostrProvider({ children }: { children: React.ReactNode }) {
     return () => subscription.close();
   }, [pool, dispatch]);
 
-  // Returning users are signed in again without a click.
+  // Returning users are signed in again without a click, or asked for their password.
   useEffect(() => {
-    if (!restoring) return;
-    connectExtension()
-      .then(setSigner)
-      .catch(() => localStorage.removeItem(LOGIN_FLAG))
+    const stored = readStored();
+    const restore = async () => {
+      if (stored?.method === "extension") {
+        const signer = await connectExtension();
+        setSession({ pubkey: signer.pubkey, signer });
+      } else if (stored?.method === "npub") {
+        setSession({ pubkey: stored.pubkey, signer: null });
+      } else if (stored?.method === "nsec") {
+        setLocked(stored.ncryptsec);
+      }
+    };
+    restore()
+      .catch(() => localStorage.removeItem(SESSION_KEY))
       .finally(() => setRestoring(false));
-  }, [restoring]);
+  }, []);
 
   // Escrow keys come from the wallet recovery phrase, so they survive clearing the browser.
   useEffect(() => {
@@ -77,6 +118,55 @@ export function NostrProvider({ children }: { children: React.ReactNode }) {
       );
   }, [wallet]);
 
+  const start = useCallback((next: Session, stored: StoredSession) => {
+    setSession(next);
+    setLocked(null);
+    localStorage.setItem(SESSION_KEY, JSON.stringify(stored));
+  }, []);
+
+  const loginWithExtension = useCallback(async () => {
+    const signer = await connectExtension();
+    start({ pubkey: signer.pubkey, signer }, { method: "extension" });
+  }, [start]);
+
+  const loginWithNsec = useCallback(
+    async (nsec: string, password: string) => {
+      if (password.length < 8)
+        throw new Error("Choose a password of at least 8 characters");
+      const secret = parseSecretKey(nsec);
+      const signer = secretKeySigner(secret);
+      start(
+        { pubkey: signer.pubkey, signer },
+        { method: "nsec", ncryptsec: lockSecretKey(secret, password) },
+      );
+    },
+    [start],
+  );
+
+  const loginWithNpub = useCallback(
+    (input: string) => {
+      const pubkey = parsePublicKey(input);
+      start({ pubkey, signer: null }, { method: "npub", pubkey });
+    },
+    [start],
+  );
+
+  const unlock = useCallback(
+    async (password: string) => {
+      if (!locked) return;
+      const signer = secretKeySigner(unlockSecretKey(locked, password));
+      setSession({ pubkey: signer.pubkey, signer });
+      setLocked(null);
+    },
+    [locked],
+  );
+
+  const logout = useCallback(() => {
+    setSession(null);
+    setLocked(null);
+    localStorage.removeItem(SESSION_KEY);
+  }, []);
+
   const keyFor = useCallback(
     (label: string) => {
       if (!seed) throw new Error("Wallet keys are not ready yet");
@@ -87,8 +177,12 @@ export function NostrProvider({ children }: { children: React.ReactNode }) {
 
   const publish = useCallback(
     async (kind: number, content: object, tags: string[][] = []) => {
-      if (!signer) throw new Error("Sign in with Nostr first");
-      const event = await signer.signEvent({
+      if (!session) throw new Error("Sign in first");
+      if (!session.signer)
+        throw new Error(
+          "You are in read-only mode. Sign in with an extension or private key to do this.",
+        );
+      const event = await session.signer.signEvent({
         kind,
         created_at: Math.floor(Date.now() / 1000),
         tags: [["t", "hunch"], ...tags],
@@ -99,29 +193,29 @@ export function NostrProvider({ children }: { children: React.ReactNode }) {
         throw new Error("No relay accepted the event");
       dispatch(ingest(event)); // show our own event immediately
     },
-    [signer, pool, dispatch],
+    [session, pool, dispatch],
   );
 
-  const login = useCallback(async () => {
-    setSigner(await connectExtension());
-    localStorage.setItem(LOGIN_FLAG, "1");
-  }, []);
-
-  const logout = useCallback(() => {
-    setSigner(null);
-    localStorage.removeItem(LOGIN_FLAG);
-  }, []);
-
-  const status: Status = restoring ? "loading" : signer ? "ready" : "loggedOut";
+  const status: Status = restoring
+    ? "loading"
+    : session
+      ? "ready"
+      : locked
+        ? "locked"
+        : "loggedOut";
 
   return (
     <NostrContext.Provider
       value={{
         status,
-        pubkey: signer?.pubkey ?? null,
+        pubkey: session?.pubkey ?? null,
+        readOnly: session !== null && session.signer === null,
         keyFor,
         publish,
-        login,
+        loginWithExtension,
+        loginWithNsec,
+        loginWithNpub,
+        unlock,
         logout,
       }}
     >

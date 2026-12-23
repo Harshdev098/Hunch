@@ -1,4 +1,9 @@
-import type { Event, EventTemplate } from "nostr-tools/pure";
+import {
+  finalizeEvent,
+  getPublicKey,
+  type Event,
+  type EventTemplate,
+} from "nostr-tools/pure";
 
 export interface Signer {
   pubkey: string;
@@ -32,5 +37,12 @@ export async function connectExtension(timeoutMs = 2000): Promise<Signer> {
   return {
     pubkey: await nostr.getPublicKey(),
     signEvent: (template) => nostr.signEvent(template),
+  };
+}
+
+export function secretKeySigner(secret: Uint8Array): Signer {
+  return {
+    pubkey: getPublicKey(secret),
+    signEvent: async (template) => finalizeEvent(template, secret),
   };
 }

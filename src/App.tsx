@@ -12,10 +12,11 @@ import { Markets } from "./pages/Markets";
 import { ConnectPage } from "./pages/ConnectPage";
 import { LoginPage } from "./pages/LoginPage";
 import { Portfolio } from "./pages/Portfolio";
+import { RequireWallet } from "./components/RequireWallet";
 
 function Shell() {
   const { wallet } = useWallet();
-  const { status } = useNostr();
+  const { status, readOnly } = useNostr();
   useOracleAutopilot();
 
   if (status === "loading")
@@ -26,7 +27,7 @@ function Shell() {
     );
 
   // Step 1: no identity yet.
-  if (status === "loggedOut") {
+  if (status === "loggedOut" || status === "locked") {
     return (
       <Routes>
         <Route path="/login" element={<LoginPage />} />
@@ -36,7 +37,7 @@ function Shell() {
   }
 
   // Step 2: signed in, no wallet yet.
-  if (!wallet) {
+  if (!wallet && !readOnly) {
     return (
       <Routes>
         <Route path="/connect" element={<ConnectPage />} />
@@ -50,12 +51,36 @@ function Shell() {
       <Route element={<AppShell />}>
         <Route index element={<Markets />} />
         <Route path="market/:id" element={<MarketDetail />} />
-        <Route path="bets" element={<Portfolio />} />
-        <Route path="bet/:orderId" element={<BetDetail />} />
-        <Route path="escrows" element={<Escrows />} />
+        <Route
+          path="bets"
+          element={
+            <RequireWallet>
+              <Portfolio />
+            </RequireWallet>
+          }
+        />
+        <Route
+          path="bet/:orderId"
+          element={
+            <RequireWallet>
+              <BetDetail />
+            </RequireWallet>
+          }
+        />
+        <Route
+          path="escrows"
+          element={
+            <RequireWallet>
+              <Escrows />
+            </RequireWallet>
+          }
+        />{" "}
       </Route>
       <Route path="/login" element={<Navigate to="/" replace />} />
-      <Route path="/connect" element={<Navigate to="/" replace />} />
+      <Route
+        path="/connect"
+        element={wallet ? <Navigate to="/" replace /> : <ConnectPage />}
+      />{" "}
     </Routes>
   );
 }
